@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+
+import { hmacHex } from "@/lib/security/crypto";
+import { hashPii, normalizeEmail, redact } from "@/lib/security/pii";
+
+describe("normalizeEmail", () => {
+  it("trim + minuscules", () => {
+    expect(normalizeEmail(" Dethie@MEDERE.fr ")).toBe("dethie@medere.fr");
+  });
+
+  it("normalise en NFC (é décomposé → é composé)", () => {
+    const decomposed = "rémi@medere.fr";
+    const result = normalizeEmail(decomposed);
+    expect(result).toBe("rémi@medere.fr");
+    expect(result).toBe(result?.normalize("NFC"));
+  });
+
+  it("conserve un +alias tel quel (pas de réécriture)", () => {
+    expect(normalizeEmail("X+Test@Novetude.com")).toBe("x+test@novetude.com");
+  });
+
+  it("plusieurs @ → null", () => {
+    expect(normalizeEmail("a@b@c")).toBeNull();
+    expect(normalizeEmail("x@medere.fr@evil.io")).toBeNull();
+  });
+
+  it("partie locale ou domaine vide → null", () => {
+    expect(normalizeEmail("@medere.fr")).toBeNull();
+    expect(normalizeEmail("x@")).toBeNull();
+    expect(normalizeEmail(" @ ")).toBeNull();
+  });
+
+  it("aucun @ → null", () => {
+    expect(normalizeEmail("dethie.medere.fr")).toBeNull();
+  });
+
+  it("caractère de contrôle → null", () => {
+    expect(normalizeEmail("dethie\u0000@medere.fr")).toBeNull();
+    expect(normalizeEmail("dethie@medere.fr\r\nBcc: x@evil.io")).toBeNull();
+    expect(normalizeEmail("dethie@mede\u007fre.fr")).toBeNull();
+    expect(normalizeEmail("dethie@mede\u0085re.fr")).toBeNull();
+  });
+});
+
+describe("hashPii", () => {
+  it("vaut hmacHex(pepper, valeur)", () => {
+    const pepper = "p".repeat(32);
+    expect(hashPii("dethie@medere.fr", pepper)).toBe(hmacHex(pepper, "dethie@medere.fr"));
+  });
+
+  it("ne contient pas la valeur en clair et dépend du pepper", () => {
+    const hash = hashPii("dethie@medere.fr", "p".repeat(32));
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(hash).not.toBe(hashPii("dethie@medere.fr", "q".repeat(32)));
+  });
+});
+
+describe("redact", () => {
+  it("masque toutes les occurrences de chaque secret", () => {
+    const text = "token=abc123 retry token=abc123 key=re_xyz";
+    expect(redact(text, ["abc123", "re_xyz"])).toBe("token=*** retry token=*** key=***");
+  });
+
+  it("laisse le texte intact sans secret", () => {
+    expect(redact("rien à masquer", [])).toBe("rien à masquer");
+  });
+
+  it("ignore un secret vide (n'insère pas *** partout)", () => {
+    expect(redact("texte", [""])).toBe("texte");
+  });
+
+  it("masque le secret le plus long d'abord (aucun fragment ne fuit)", () => {
+    expect(redact("cle=abcdef", ["abc", "abcdef"])).toBe("cle=***");
+  });
+});
