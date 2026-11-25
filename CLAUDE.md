@@ -50,6 +50,7 @@ Scripts : `dev`, `build`, `start`, `lint`, `typecheck`, `test`, `test:rules`, `t
 
 - Tous les secrets vivent dans **`.env.local`** (gitignoré, **jamais commité**) et dans les variables Vercel. `.env.example` liste les noms, sans valeur.
 - Validation stricte au démarrage par Zod (`src/lib/security/env.ts`) : l'app refuse de démarrer si un secret manque. Les messages d'erreur listent les **noms** manquants, jamais les valeurs.
+- `APP_ORIGIN` est une origine nue (pas de chemin, de `/` final ni de query) ; protocole selon `VERCEL_ENV` (pas `NODE_ENV`) : défini → https obligatoire ; absent (local, e2e avec `next start`) → https, ou http sur `localhost` / `127.0.0.1` uniquement.
 - **Aucun secret en `NEXT_PUBLIC_*`** (seule la config publique Firebase Web l'est).
 - **Aucune clé ne transite par la conversation** (compte de service Firebase, clé Resend, jetons Upstash, HubSpot, Airtable, GA4).
 - **Aucune PII en clair** dans les logs ni dans `audit_log` : e-mails et RPPS hachés (HMAC + pepper, `hashPii()`). Tout output d'erreur **rédige** les jetons (`***`) — une erreur SDK peut propager un jeton via `err.message` / `cause`.

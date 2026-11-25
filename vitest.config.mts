@@ -14,11 +14,15 @@ const rootDir = path.dirname(fileURLToPath(import.meta.url));
  *   échouer des workers au démarrage (constat sur `medere-prospection`).
  * - Les tests des règles Firestore (`test/rules/`) tournent via
  *   `npm run test:rules`, avec leur propre configuration.
+ * - `server-only` lève une erreur hors du contexte serveur React : en test
+ *   uniquement, on le résout vers le fichier vide fourni par le paquet. Le
+ *   build Next garde la protection (import interdit depuis le client).
  */
 export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(rootDir, "src"),
+      "server-only": path.resolve(rootDir, "node_modules/server-only/empty.js"),
     },
   },
   test: {
