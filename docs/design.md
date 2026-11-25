@@ -1,0 +1,201 @@
+# Design — Médéré Marketing Hub (refonte du Marketing Board)
+
+> Statut : **validé par Déthié** — 25 novembre 2026 · mis à jour après S0 (voir `docs/recon-findings.md`)
+> Remplace à terme `medere-marketing-board.vercel.app` (CRA + Firebase RTDB + PIN).
+> Méthode : identique à `medere-prospection` et `medere-dendreo-dashboard` (CLAUDE.md maître, sprints, S0 de reconnaissance, zéro supposition).
+
+---
+
+## 1. Intention
+
+Donner à **Harry** (direction) — et aux dirigeants du groupe (**Novétude**) — une vue d'ensemble **de toutes les actions marketing et de leur part dans le CA**, alimentée **automatiquement**, sans saisie manuelle ni import CSV.
+
+Aujourd'hui, le board affiche des chiffres saisis à la main (visites, conversion, leads, campagnes e-mail). Il ne dit pas **ce qui rapporte**. Le Hub relie la chaîne complète :
+
+```
+Trafic (GA4) → Inbound (HubSpot, avec son canal) → Deal HubSpot → Inscription Airtable (CA net)
+```
+
+## 2. Objectifs / non-objectifs / anti-objectifs
+
+**Objectifs**
+1. Récupération automatique : GA4 (trafic, conversions), HubSpot (inbounds, deals, canal source, campagnes e-mail), Airtable (inscriptions, désinscriptions, CA).
+2. **Inbounds par canal**, mois par mois.
+3. **Rapprochement inbound → inscription Airtable** et **part du CA par canal / action**.
+4. Conserver tout ce que le board actuel affiche (visites, conversion, leads, objectifs, score de santé, campagnes e-mail par type NL / Promo / Webinaire, meilleure campagne, export PDF) — désormais alimenté par les API.
+5. Sécurité maximale, affichage instantané.
+6. Accès : équipe Médéré + invités Novétude (lecture seule, tout le dashboard).
+
+**Non-objectifs (v1)**
+- Rapport mensuel envoyé automatiquement le 3e mercredi (backlog, réutilisera Resend).
+- SEMrush / SEO (backlog).
+- Écriture vers HubSpot, Airtable ou GA4 : **le Hub est 100 % lecture sur les sources.**
+- Modèle d'attribution multi-touch (on part sur la source du deal, cf. §6).
+
+**Anti-objectifs (échec même si « ça marche »)**
+- Un jeton d'API ou une donnée brute (e-mail d'inscrit, nom) lisible depuis le navigateur.
+- Un chiffre faux affiché sans avertissement (ex. inscriptions non rattachées silencieusement ignorées → part du CA gonflée).
+- Une donnée personnelle dans les logs.
+- Un correctif provisoire (« colmatage ») laissé en place.
+- Une page qui attend les API tierces pour s'afficher.
+
+## 3. Contraintes
+
+- Stack et environnement **identiques aux projets récents** : Windows 11 / PowerShell, TypeScript strict, Next.js App Router, Firestore (Admin SDK serveur uniquement), Vercel, vitest, Husky (hooks sans `npm`/`npx`, cf. BUG-001), commits conventionnels.
+- **Claude Code ne commite ni ne push jamais.** Déthié exécute tous les `git`. Aucune mention de Claude/IA dans les commits.
+- Secrets uniquement dans `.env.local` (gitignoré) et variables Vercel. Validation au démarrage par Zod (`src/lib/security/env.ts`) : l'app refuse de démarrer si un secret manque.
+- **Repo privé** dans l'organisation `medere-tech` (nom proposé : `medere-marketing-hub`).
+- Données personnelles : on stocke le strict nécessaire au rapprochement ; aucune donnée de santé.
+
+## 4. Approches envisagées (choix fait le 25/11/2026)
+
+| | Approche | Verdict |
+|---|---|---|
+| **1** | **Nouvelle app sur la stack maison** (Next.js + TS strict + Firestore serveur seul + crons Vercel), reprise du design et des écrans, migration de l'historique | **Retenue.** Seule option où le navigateur ne touche jamais aux données brutes ; socle déjà maîtrisé par l'équipe. Coût : réécriture de l'UI (≈ 3 500 lignes `App.js`). |
+| 2 | Garder le front CRA, greffer des fonctions serveur Vercel | Écartée : JS, CRA non maintenu, le navigateur lit toujours la base. |
+| 3 | Service de sync séparé qui alimente la RTDB actuelle | Écartée : deux repos, faiblesse du front intacte. |
+
+## 5. Architecture
+
+```
+                ┌──────────── Vercel ────────────┐
+ GA4 Data API ─►│ Cron jobs (sync)               │
+ HubSpot v3   ─►│  src/jobs/sync-*.ts            │──► Firestore (raw/* miroir minimal)
+ Airtable API ─►│  → normalisation (Zod)         │──► Firestore (facts/*, aggregates/*)
+                │  → rapprochement + agrégats    │
+                │                                 │
+ Navigateur  ◄──│ Next.js Server Components       │◄── lit UNIQUEMENT aggregates/*
+ (cookie de     │  + middleware session/rôle      │
+  session)      │  + routes /api (auth, admin)    │──► Resend (codes invités)
+                └─────────────────────────────────┘
+```
+
+Principes :
+- **Le navigateur ne parle qu'à notre serveur.** `firestore.rules` = tout refusé côté client. Pas de SDK Firestore côté client.
+- **Les pages lisent des agrégats pré-calculés** (un document par mois et par vue). Les API tierces ne sont jamais sur le chemin d'affichage → affichage instantané, insensible aux lenteurs/quotas des sources.
+- **Syncs idempotentes** (upsert par identifiant source), avec reprise incrémentale (curseur de dernière modification) et re-sync complet possible.
+- Fréquence (établie en S0) : **deals HubSpot inbound toutes les heures** (pour figer leur source), Airtable, GA4 et e-mails **chaque nuit**, + bouton « Resynchroniser » (admin), protégé et limité.
+- Chaque sync écrit un **journal de run** (début, fin, nombre de lignes, erreurs sans PII). L'UI affiche « Données à jour au … » et une alerte si la dernière sync a échoué.
+
+### Modèle Firestore (indicatif, figé en S1 dans `docs/firestore-model.md`)
+- `raw_hubspot_deals/{dealId}`, `raw_hubspot_contacts/{contactId}`, `raw_hubspot_emails/{emailId}`, `raw_airtable_registrations/{recordId}`, `raw_ga4_daily/{date_channel}` — champs strictement nécessaires.
+- `links/{registrationId}` — résultat du rapprochement (deal/contact lié, méthode de rapprochement, confiance).
+- `aggregates/{YYYY-MM}` — tous les KPI du mois prêts à afficher.
+- `targets/{YYYY-MM}` — objectifs mensuels (saisis par les éditeurs, seule saisie manuelle restante).
+- `sessions/{tokenHash}`, `guests/{email}`, `otp/{emailHash}`, `audit_log/{id}`, `sync_runs/{id}`.
+
+## 6. Logique métier
+
+### 6.1 Inbounds par canal
+- **Inbound** = soumission entrante HubSpot qui donne lieu à une transaction (deal). La source est lue **sur le deal / son contact associé** après soumission (indication de Déthié).
+- **Canal** = propriété source HubSpot du deal/contact (ex. original source), mappée vers une **table de canaux Médéré** versionnée dans le code (`src/lib/attribution/channels.ts`), testée.
+- **Établi en S0** : inbound = deal du pipeline `Inbound`.
+- **Règle de source unique (décision Déthié, 25/11/2026)** : chaque inbound reçoit **un seul canal, calculé une fois puis figé** :
+  1. Contact arrivé par le web (`hs_analytics_source` ≠ `OFFLINE`) → **source d'origine** (`hs_analytics_source` + `_data_1/_data_2`). Elle ne bouge jamais.
+  2. Contact importé / créé par intégration (`hs_analytics_source = OFFLINE`) avec une dernière source web → **dernière source à la création du deal** (`hs_analytics_latest_source` + `_data_1/_data_2`), capturée à la première synchronisation du deal (sync horaire). Pour l'historique : gardée si son horodatage ≤ création + 1 h, sinon canal « Source modifiée », compté à part.
+  3. Les deux sources `OFFLINE` → catégorie **« Hors site (import / intégration) »**, affichée à part et **exclue des inbounds du site**.
+- Pour un canal `EMAIL_MARKETING` avec `data_1 = hs_email`, `data_2` relie le deal à l'e-mail marketing, donc à son type NL / Promo / Webinaire.
+
+### 6.2 Rapprochement inbound → inscription Airtable
+- Clé principale : **numéro RPPS** (identifiant national à 11 chiffres du professionnel de santé), normalisé (chiffres uniquement, longueur vérifiée). Clé de secours : **e-mail normalisé** (minuscules, espaces retirés) quand le RPPS manque d'un côté. La méthode utilisée (RPPS / e-mail) est enregistrée sur chaque lien.
+- Le RPPS est une donnée personnelle : jamais dans les logs, jamais envoyé au navigateur, haché (HMAC + pepper) dans les journaux d'audit.
+- **Établi en S0** : RPPS = propriété contact `rpps` ; Airtable `Inscriptions.RPPS`. Le choix de l'inscription se fait par **numéro d'action DPC** (préfixe `action_session` du nom du deal ; nom et téléphone du nom de deal jamais stockés), sinon la première inscription après le deal.
+- Règles :
+  - Une inscription non rapprochée n'est **jamais ignorée** : elle part dans un seau visible **« Non rattaché »**, avec son CA. Le taux de rattachement est affiché.
+  - **CA net** = somme de `Transactions.Montant final` (déjà signé) pour les types Inscription et Désinscription, `Devis` exclu, **rattaché au mois de la `Date de comptabilisation CA`** (décision Déthié, identique au Google Sheet).
+  - Plusieurs deals pour un même contact : on retient le deal du **même numéro d'action DPC** s'il existe, sinon le deal le plus récent **antérieur** à l'inscription (tolérance : 1 jour).
+- Toute la logique de rapprochement est en fonctions pures, **couvertes à 100 % par vitest**, avec des jeux de cas réels anonymisés.
+
+### 6.3 Ce qui est conservé du board actuel (alimenté automatiquement)
+Visites, sessions (GA4) ; **taux de conversion du site = inbounds du site (HubSpot, §6.1) ÷ utilisateurs GA4 du mois** (`totalUsers`, demandé par mois et jamais sommé) — mention affichée : « GA4 ne compte pas les visiteurs qui refusent les cookies ; taux légèrement surestimé » ; les événements GA4 (`form_submit`, etc.) ne sont **pas** utilisés (doublons, consentement) ; leads (HubSpot) ; campagnes e-mail avec volume, **ouverture et clics hors robots** (`…ExcludingBots`), formulaires, type **NL / Promo / Webinaire**, meilleure campagne (HubSpot e-mails marketing — confirmé en S0) ; objectifs et score de santé ; comparaison au mois précédent ; synthèse automatique ; export PDF.
+
+### 6.4 Ce qui est nouveau
+- Inbounds par canal (volume, évolution).
+- **Part du CA par canal / action**, taux de conversion inbound → inscription par canal, panier moyen par canal.
+- Seau « Non rattaché » + taux de rattachement.
+
+## 7. Accès et sécurité
+
+### 7.1 Rôles
+| Rôle | Qui | Droits |
+|---|---|---|
+| `admin` | Déthié | Tout + gestion des accès et invités + resync + journal d'audit |
+| `editor` | Harry (proposé) | Lecture + saisie des objectifs mensuels |
+| `viewer` | Équipe Médéré (DG, board) | Lecture de tout |
+| `guest` | Dirigeants Novétude | Lecture de tout, **aucune écriture** |
+
+Les rôles de l'équipe sont attribués par une **liste blanche** gérée par l'admin (pas « tout le domaine = éditeur »).
+
+### 7.2 Connexion — un seul système de session pour tous
+- **Équipe Médéré** : « Se connecter avec Google » (Firebase Auth côté client **uniquement pour prouver l'identité**). Le serveur vérifie le jeton Google, exige le domaine Médéré et la présence dans la liste blanche, puis crée **notre** session.
+- **Invités Novétude** : saisie de l'e-mail (domaine Novétude exigé) → code à 6 chiffres envoyé via **Resend** → saisie du code → session créée.
+  - Code : aléatoire cryptographique, **valable 10 min, usage unique**, stocké **haché** (jamais en clair), **5 essais max**.
+  - Limites de demande de code par e-mail et par IP (Upstash Redis, comme Prospection).
+  - Réponse identique que l'e-mail existe ou non (pas d'énumération).
+  - L'admin peut **ajouter, voir et couper** un invité à tout moment.
+- **Sessions** (pourquoi pas les sessions Firebase : elles plafonnent à 14 jours, or on veut 3 mois pour les invités) :
+  - Jeton aléatoire 256 bits dans un cookie `HttpOnly`, `Secure`, `SameSite=Lax` ; seul son **haché** est stocké dans `sessions/`.
+  - Durée : **90 jours** pour `guest` ; 30 jours glissants proposés pour l'équipe.
+  - **Révocation immédiate** (suppression du document) : déconnexion d'un invité, d'un appareil, ou de tout le monde.
+  - Le rôle est relu côté serveur à chaque requête ; jamais déduit du client.
+- **Journal d'audit** : connexions, échecs, codes demandés, invités ajoutés/coupés, resyncs — sans PII en clair (e-mails hachés, cf. `hashPii()` de Prospection).
+
+### 7.3 Durcissement
+- En-têtes de sécurité stricts (CSP, HSTS, X-Frame-Options, Referrer-Policy) ; protection CSRF sur toutes les routes qui écrivent.
+- Toute entrée externe (API tierces, formulaires) validée par Zod.
+- `fetch` vers les API avec timeout (AbortController) et retries bornés ; erreurs jamais renvoyées au client ; jetons rédigés (`***`) dans toute erreur loggée.
+- Jetons d'API **en lecture seule** et au périmètre minimal : HubSpot Private App (scopes lecture CRM + marketing e-mails), Airtable PAT (lecture, base unique), GA4 compte de service (Lecteur sur la propriété).
+- Revue par le subagent `security-reviewer` de tout fichier touchant à l'auth, aux sessions, aux crons et aux variables d'environnement.
+
+## 8. Performance
+- Pages en Server Components lisant `aggregates/*` (une lecture par vue).
+- Graphiques en composants client légers (Recharts), données déjà agrégées.
+- Cible : **Lighthouse > 90**, zéro erreur console, zéro warning TypeScript.
+
+## 9. Migration et bascule
+- Script de migration RTDB `/months/*` → Firestore (historique et objectifs), testé à blanc puis exécuté par Déthié.
+- Pour les mois où une source automatique existe, la donnée automatique fait foi ; l'historique saisi reste consultable comme tel (marqué « saisie manuelle »).
+- L'ancien board reste en ligne en lecture pendant la période de recette, puis est retiré.
+
+## 10. Sprints
+
+| Sprint | Livrable | Sortie |
+|---|---|---|
+| **S0 — Reconnaissance** | Appels réels en lecture seule : propriétés source HubSpot (deal/contact), structure des inbounds, e-mails marketing (HubSpot ou Brevo), schéma Airtable (champs inscription/désinscription/CA/e-mail), propriété GA4 et canaux, **taux de rapprochement mesuré**, quotas. **On ne construit rien.** | `docs/recon-findings.md` |
+| S1 — Socle sécurisé | Repo privé, CLAUDE.md, env Zod, Husky, auth Google + OTP Resend, sessions, rôles, gestion des invités, audit log, en-têtes | Connexion fonctionnelle, tests 100 % sur `lib/security` |
+| S2 — Synchronisations | Jobs GA4 / HubSpot / Airtable, journal de run, idempotence | Miroir à jour chaque nuit |
+| S3 — Rapprochement & attribution | Liens inbound → inscription, canaux, agrégats mensuels | Chiffres vérifiés contre le Google Sheet de référence |
+| S4 — Interface | Portage des écrans actuels + nouvelles vues CA par canal, export PDF | Recette Harry |
+| S5 — Migration & bascule | Migration RTDB, recette, retrait de l'ancien board | Mise en production |
+
+## 11. Actions sécurité immédiates (hors sprints, avant S1)
+1. Passer en **privé** `medere-tech/kpis-marketing-medere` (contient config Firebase, PIN et `CLAUDE.local.md` commités) ainsi que les autres repos publics de `medere-tech`.
+2. **Changer le PIN éditeur** de l'ancien board (exposé).
+3. Vérifier que le token HubSpot (`pat-eu1-…`) n'a jamais été commité en entier ; sinon le révoquer.
+
+## 12. Décisions prises par Claude (à vérifier par Déthié)
+- Nom du repo `medere-marketing-hub`.
+- Sessions maison plutôt que Clerk ou sessions Firebase (contrainte des 90 jours, un seul système pour tous).
+- Durée de session équipe : 30 jours glissants.
+- Harry en `editor`, équipe en `viewer` par liste blanche.
+- Upstash Redis pour les limites de débit (comme Prospection).
+- Sync quotidienne de nuit + resync admin.
+- Seau « Non rattaché » visible.
+- Rapport mensuel automatique et SEMrush repoussés au backlog.
+- Sous-domaine de l'app : `kpi-marketing.medere.fr` (CNAME chez OVH vers Vercel).
+- Sous-domaine d'envoi Resend séparé : `notifications.medere.fr` (protège la réputation e-mail de `medere.fr`).
+
+## 13. Décisions de Déthié (25/11/2026)
+- Domaines autorisés : équipe **`@medere.fr`**, invités **`@novetude.com`**.
+- Envoi des codes via **Resend**.
+- Rapprochement par **numéro RPPS**, e-mail en secours **permanent** (le RPPS reste facultatif dans HubSpot).
+- CA au mois de la **date de comptabilisation CA** ; taux de conversion = inbounds du site ÷ utilisateurs GA4 ; ouvertures **hors robots** ; **source unique** par inbound (§6.1).
+- `medere.fr` est vérifié chez Vercel ; un sous-domaine OVH est possible.
+
+### Sous-domaines et SEO
+Aucun impact SEO sur `medere.fr` :
+- l'app est entièrement derrière connexion et sert `X-Robots-Tag: noindex, nofollow` + `robots.txt` bloquant tout ; elle n'est liée depuis aucune page publique ;
+- les enregistrements DNS d'envoi Resend (SPF, DKIM, MX de retour) sur `notifications.medere.fr` n'ont aucun lien avec le référencement.
+
+## 14. Laissé au constructeur
+Découpage des composants, nommage interne, choix des index Firestore, mise en page fine des nouvelles vues (dans le design system existant), stratégie de pagination des API — dans le respect des règles ci-dessus.

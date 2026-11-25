@@ -1,0 +1,15 @@
+node_modules
+.next
+out
+build
+coverage
+playwright-report
+test-results
+next-env.d.ts
+package-lock.json
+
+# Documents rédigés à la main : contenu exact, jamais reformaté.
+docs/
+CLAUDE.md
+README.md
+.claude/

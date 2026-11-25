@@ -1,0 +1,17 @@
+# Pre-commit léger : lint + format des fichiers indexés uniquement.
+#
+# Windows / GitHub Desktop (BUG-001 de medere-prospection) : le git embarqué
+# (MinGit) fournit sh mais pas bash ; les wrappers npm/npx y échouent.
+# On n'appelle donc jamais npm/npx : binaire local (node_modules/.bin, déjà
+# préfixé au PATH par le wrapper Husky) et node.exe garanti sur le PATH.
+
+if ! command -v node >/dev/null 2>&1 && [ -d "/c/Program Files/nodejs" ]; then
+  export PATH="/c/Program Files/nodejs:$PATH"
+fi
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "ERROR: node introuvable. Installe Node.js ou corrige le PATH." >&2
+  exit 1
+fi
+
+lint-staged

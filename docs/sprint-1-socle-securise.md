@@ -1,0 +1,252 @@
+# Sprint 1 — Socle sécurisé (Médéré Marketing Hub)
+
+> **Pour l'exécutant (Claude Code) :** tâches dans l'ordre, cases `- [ ]` à cocher. Chaque tâche : test qui échoue → code minimal → test qui passe → **message de commit proposé à Déthié** (Claude Code ne commite jamais).
+
+**Goal :** une app Next.js déployable sur `kpi-marketing.medere.fr` où l'on se connecte (Google pour `@medere.fr`, code e-mail pour `@novetude.com`), avec sessions révocables, rôles, gestion des accès et journal d'audit. **Aucune donnée métier dans ce sprint** : la page d'accueil connectée affiche seulement « Connecté en tant que … (rôle) ».
+
+**Architecture :** Next.js App Router, rendu serveur. Firestore accessible **uniquement** via l'Admin SDK côté serveur (règles client = tout refusé). Firebase Auth côté client sert **seulement** à prouver l'identité Google ; la session est la nôtre (jeton aléatoire en cookie `HttpOnly`, haché en base). Les contrôles d'accès vivent dans des fonctions serveur appelées par chaque layout et chaque route : ils ne dépendent pas du middleware.
+
+**Stack :** Node 24 LTS, Next.js (version stable courante, App Router), TypeScript strict, `firebase` (client, Auth uniquement), `firebase-admin`, `zod`, `resend`, `@upstash/ratelimit` + `@upstash/redis`, `pino`, `vitest`, `@firebase/rules-unit-testing`, `playwright`, `husky` + `lint-staged`, ESLint + Prettier.
+
+**Spec :** `docs/design.md` (§3, §5, §7). Méthode : `CLAUDE.md`.
+
+## Contraintes globales
+
+- Windows 11 / PowerShell : toute commande proposée est en PowerShell.
+- `tsconfig` : `"strict": true`, `"noUncheckedIndexedAccess": true`. Pas de `any`, pas de `@ts-ignore`.
+- Secrets uniquement dans `.env.local` (gitignoré) et variables Vercel. Aucun secret en `NEXT_PUBLIC_*` (seule la config publique Firebase Web l'est).
+- Domaines : équipe **`medere.fr`**, invités **`novetude.com`** — constantes dans le code, pas en variable d'environnement.
+- Sessions : invité **90 jours absolus** ; équipe **30 jours glissants**.
+- Code invité : **6 chiffres, 10 minutes, usage unique, 5 essais, stocké haché**.
+- Aucune PII en clair dans les logs ni dans `audit_log` (e-mails hachés HMAC + pepper).
+- Hooks Husky : jamais `npm`/`npx` dans un hook ; binaires `node_modules/.bin` + bloc PATH Windows (BUG-001 de `medere-prospection`).
+- Couverture : **100 % sur `src/lib/security/` et `src/lib/auth/`**, 80 %+ sur le reste de `src/lib/`.
+- Toute erreur renvoyée au client est générique ; le détail est loggé côté serveur, jetons rédigés.
+- Commits conventionnels en français, proposés par Claude Code, **exécutés par Déthié**, sans aucune mention de l'IA.
+
+## Points de vigilance (non couverts naturellement par les tests de chaque tâche)
+
+1. **E-mails piégés** : casse, espaces, `+alias`, domaine en sous-chaîne (`x@novetude.com.evil.io`, `x@sub.novetude.com`, `x@medere.fr@evil.io`) → refusés ou normalisés de façon sûre. *Test : tâche 4.*
+2. **Course sur le code** : deux vérifications simultanées du même code → une seule session créée, compteur d'essais exact. *Test : tâche 9 (transaction Firestore).*
+3. **Invité coupé pendant sa session** → sa requête suivante est refusée, sans attendre l'expiration. *Test : tâche 12.*
+4. **Cookie absent, tronqué ou forgé** → redirection vers `/connexion`, jamais d'erreur 500. *Test : tâche 11.*
+5. **Compte Google `@medere.fr` non vérifié, ou adresse absente de la liste blanche** → refus explicite, aucune session. *Test : tâche 10.*
+
+## Prérequis (Déthié, avant la tâche 5)
+
+- [ ] Projet Firebase **`medere-marketing-hub`** (nouveau, distinct de l'ancien board) ; Firestore en mode natif, région **`europe-west1`**.
+- [ ] Firebase Auth : fournisseur **Google** activé ; domaines autorisés `localhost` et `kpi-marketing.medere.fr`.
+- [ ] Compte de service Admin SDK → `FIREBASE_CLIENT_EMAIL` et `FIREBASE_PRIVATE_KEY` dans `.env.local` (jamais dans la conversation).
+- [ ] Resend : domaine **`notifications.medere.fr`** vérifié (enregistrements DNS chez OVH), clé API à envoi seul.
+- [ ] Upstash Redis : base **région UE**.
+- [ ] Vercel : projet lié au repo ; domaine `kpi-marketing.medere.fr` (CNAME OVH → Vercel).
+
+---
+
+## Tâche 1 — Squelette et garde-fous qualité
+
+**Fichiers :** `package.json`, `tsconfig.json`, `eslint.config.mjs`, `.prettierrc`, `vitest.config.mts`, `.husky/pre-commit`, `.husky/pre-push`, `.gitignore`, `.env.example`, `CLAUDE.md`, `src/app/layout.tsx`, `src/app/page.tsx`, `test/smoke.test.ts`.
+
+- [ ] Créer l'app Next.js (TypeScript, App Router, `src/`, sans Tailwind) ; régler `tsconfig` selon les contraintes globales.
+- [ ] Scripts : `dev`, `build`, `start`, `lint`, `typecheck` (`tsc --noEmit`), `test`, `test:rules`, `test:e2e`, `test:coverage`.
+- [ ] Hooks : `pre-commit` → `lint-staged` ; `pre-push` → `tsc` puis `vitest run` (binaires locaux, bloc PATH Windows).
+- [ ] `.gitignore` contient `.env.local`, `.env*.local`, `CLAUDE.local.md`.
+- [ ] `CLAUDE.md` du projet : reprise de la structure de `medere-dendreo-dashboard/CLAUDE.md` (projet, qui est qui, stack, secrets, 7 règles d'or, sprints, carte des docs) adaptée au Hub.
+- [ ] Test `smoke.test.ts` : `expect(1 + 1).toBe(2)` (vérifie la chaîne vitest).
+- [ ] Vérifier : `npm run typecheck ; npm test ; npm run build` → tout passe, 0 warning TypeScript.
+- [ ] Commit proposé : `chore: initialisation du projet Next.js et des garde-fous qualité`
+
+## Tâche 2 — Validation des variables d'environnement
+
+**Fichiers :** `src/lib/security/env.ts`, `test/lib/security/env.test.ts`, `.env.example`.
+
+**Interfaces :**
+- Produit : `parseEnv(raw: Record<string, string | undefined>): Env` ; `getEnv(): Env` (mémoïsé, lit `process.env`, appelé uniquement côté serveur) ; `class EnvError extends Error` dont le message **liste les noms manquants, jamais les valeurs**.
+- `Env` : `APP_ORIGIN` (URL https, ou `http://localhost:3000` hors production), `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL` (e-mail), `FIREBASE_PRIVATE_KEY` (commence par `-----BEGIN PRIVATE KEY-----`, `\n` échappés convertis), `PII_PEPPER` (≥ 32 caractères), `RESEND_API_KEY` (préfixe `re_`), `RESEND_FROM` (= `Médéré Marketing Hub <codes@notifications.medere.fr>`), `UPSTASH_REDIS_REST_URL` (https), `UPSTASH_REDIS_REST_TOKEN`.
+
+- [ ] Tests : env complet → objet typé ; une variable manquante → `EnvError` dont le message contient son nom et **pas** la valeur des autres ; `PII_PEPPER` de 31 caractères → refus ; clé privée avec `\n` littéraux → convertie.
+- [ ] Implémenter avec Zod.
+- [ ] Commit proposé : `feat(security): validation stricte des variables d'environnement`
+
+## Tâche 3 — Primitives cryptographiques et PII
+
+**Fichiers :** `src/lib/security/crypto.ts`, `src/lib/security/pii.ts`, tests associés.
+
+**Interfaces (produit) :**
+- `generateToken(): string` — 32 octets aléatoires, base64url.
+- `sha256Hex(value: string): string`
+- `hmacHex(secret: string, value: string): string` — HMAC-SHA256.
+- `generateOtp(): string` — 6 chiffres, `crypto.randomInt(0, 1_000_000)` complété à gauche par des zéros.
+- `safeEqualHex(a: string, b: string): boolean` — `timingSafeEqual`, `false` si longueurs différentes.
+- `normalizeEmail(raw: string): string | null` — trim, minuscules, NFC ; `null` si pas exactement un `@` ou caractère de contrôle.
+- `hashPii(value: string, pepper: string): string` — `hmacHex(pepper, value)`.
+- `redact(text: string, secrets: string[]): string` — remplace chaque secret par `***`.
+
+- [ ] Tests : longueur/alphabet du jeton ; 10 000 OTP tous de 6 chiffres ; `safeEqualHex` vrai/faux/longueurs différentes ; `normalizeEmail(" Dethie@MEDERE.fr ")` = `dethie@medere.fr` ; `"a@b@c"` → `null` ; `redact` masque toutes les occurrences.
+- [ ] Implémenter.
+- [ ] Commit proposé : `feat(security): primitives crypto et hachage des données personnelles`
+
+## Tâche 4 — Politique de domaines et de rôles
+
+**Fichiers :** `src/lib/auth/policy.ts`, `test/lib/auth/policy.test.ts`.
+
+**Interfaces (produit) :**
+- `TEAM_DOMAIN = "medere.fr"`, `GUEST_DOMAIN = "novetude.com"`.
+- `type Role = "admin" | "editor" | "viewer" | "guest"`.
+- `type Action = "read" | "editTargets" | "manageAccess" | "resync" | "viewAudit"`.
+- `isTeamEmail(email: string): boolean`, `isGuestEmail(email: string): boolean` — sur l'e-mail **normalisé**, la partie après l'unique `@` doit être **exactement** le domaine.
+- `can(role: Role, action: Action): boolean` — matrice : `admin` tout ; `editor` = `read` + `editTargets` ; `viewer` = `read` ; `guest` = `read`.
+
+- [ ] Tests : la matrice complète (20 cas) ; e-mails piégés du point de vigilance 1 → `false` ; `x@novetude.com` → invité, pas équipe.
+- [ ] Implémenter.
+- [ ] Commit proposé : `feat(auth): politique de domaines et matrice des rôles`
+
+## Tâche 5 — Firestore serveur et règles « tout refusé »
+
+**Fichiers :** `src/lib/firestore/admin.ts`, `src/lib/firestore/collections.ts`, `firestore.rules`, `firebase.json`, `.firebaserc`, `test/rules/deny-all.test.ts`, `vitest.config.firestore-rules.ts`.
+
+**Interfaces (produit) :**
+- `getDb(): Firestore` — singleton Admin SDK initialisé depuis `getEnv()`.
+- `COLLECTIONS = { members, guests, sessions, otp, auditLog: "audit_log" } as const`.
+- `firestore.rules` : `allow read, write: if false;` sur `/{document=**}`.
+
+- [ ] Test (émulateur) : un client authentifié comme non authentifié ne peut ni lire ni écrire dans aucune des collections de `COLLECTIONS`.
+- [ ] Vérifier : `npm run test:rules` → PASS.
+- [ ] Commit proposé : `feat(firestore): accès Admin SDK et règles client tout refusé`
+
+## Tâche 6 — Sessions
+
+**Fichiers :** `src/lib/auth/session.ts`, `src/lib/auth/cookie.ts`, `test/lib/auth/session.test.ts` (émulateur).
+
+**Interfaces :**
+- Consomme : `generateToken`, `sha256Hex` (T3), `getDb`, `COLLECTIONS` (T5), `Role` (T4).
+- Produit :
+  - `type SubjectType = "member" | "guest"`
+  - `type Session = { tokenHash: string; subjectType: SubjectType; subjectKey: string; role: Role; createdAt: Date; lastSeenAt: Date; expiresAt: Date }` (`subjectKey` = `hashPii(email)`)
+  - `TEAM_SESSION_MS = 30 j`, `GUEST_SESSION_MS = 90 j`, `TEAM_REFRESH_AFTER_MS = 24 h`
+  - `createSession(input: { subjectType; subjectKey; role }, now: Date): Promise<{ token: string; expiresAt: Date }>` — document `sessions/{sha256Hex(token)}` ; **le jeton n'est jamais stocké**.
+  - `getSession(token: string | undefined, now: Date): Promise<Session | null>` — absent ou mal formé → `null` sans lecture ; expiré → supprimé puis `null` ; membre avec `lastSeenAt` > 24 h → `expiresAt = now + 30 j` ; invité : jamais prolongé.
+  - `revokeSession(tokenHash: string): Promise<void>` ; `revokeAllForSubject(subjectKey: string): Promise<number>`
+  - `SESSION_COOKIE = "__Host-mh_session"` ; `sessionCookieAttributes(expiresAt: Date)` → `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=<secondes>`.
+
+- [ ] Tests : ID du document = sha256 du jeton et le jeton n'apparaît dans aucun champ ; invité à J+90 − 1 s valide, à J+90 expiré et supprimé ; membre vu à J+29 prolongé à J+59 ; invité vu à J+89 non prolongé ; `revokeAllForSubject` supprime toutes ses sessions et rend leur nombre ; jeton `"abc"` → `null`.
+- [ ] Implémenter.
+- [ ] Commit proposé : `feat(auth): sessions serveur hachées et révocables`
+
+## Tâche 7 — Journal d'audit sans PII
+
+**Fichiers :** `src/lib/audit/log.ts`, `test/lib/audit/log.test.ts`.
+
+**Interfaces (produit) :**
+- `type AuditEvent = "login.google.success" | "login.google.refused" | "otp.requested" | "otp.verify.success" | "otp.verify.failed" | "otp.locked" | "logout" | "member.upserted" | "member.removed" | "guest.added" | "guest.revoked" | "session.revoked"`
+- `appendAuditLog(event: AuditEvent, payload: Record<string, string | number | boolean>, now: Date): Promise<void>`
+- `class AuditPiiError extends Error` — levée si une valeur contient `@`, ou une suite de 10 chiffres ou plus (téléphone, RPPS).
+
+- [ ] Tests : payload `{ actor: hashPii(...) }` accepté ; payload contenant un e-mail ou `0612345678` → `AuditPiiError`, rien d'écrit.
+- [ ] Implémenter.
+- [ ] Commit proposé : `feat(audit): journal d'audit avec garde anti-PII`
+
+## Tâche 8 — Limites de débit
+
+**Fichiers :** `src/lib/security/rate-limit.ts`, `test/lib/security/rate-limit.test.ts`.
+
+**Interfaces (produit) :**
+- `type LimitName = "otpRequestEmail" | "otpRequestIp" | "otpVerifyIp" | "googleLoginIp"`
+- `LIMITS` : `otpRequestEmail` 3 / 15 min ; `otpRequestIp` 10 / h ; `otpVerifyIp` 20 / h ; `googleLoginIp` 30 / h.
+- `checkLimit(name: LimitName, key: string, store?: LimitStore): Promise<{ allowed: boolean; retryAfterS: number }>` — clé passée hachée ; `LimitStore` injectable (mémoire en test, Upstash en production).
+- `clientIp(headers: Headers): string` — premier élément de `x-forwarded-for` (posé par Vercel), sinon `"unknown"`.
+
+- [ ] Tests (store mémoire) : 3 demandes autorisées, la 4e refusée avec `retryAfterS > 0` ; clés différentes indépendantes.
+- [ ] Implémenter.
+- [ ] Commit proposé : `feat(security): limites de débit sur la connexion`
+
+## Tâche 9 — Connexion invité par code e-mail
+
+**Fichiers :** `src/lib/auth/otp.ts`, `src/lib/email/send-otp.ts`, `src/app/api/auth/otp/request/route.ts`, `src/app/api/auth/otp/verify/route.ts`, `test/lib/auth/otp.test.ts` (émulateur, envoi d'e-mail simulé).
+
+**Interfaces :**
+- Consomme : T3, T4, T5, T6, T7, T8.
+- Produit :
+  - Document `guests/{hashPii(email)}` : `{ email: string; status: "active" | "revoked"; addedBy: string; addedAt: Date }`. Avec `members`, c'est la seule collection où un e-mail est stocké en clair, parce que l'admin en a besoin ; il n'est affiché que sur la page admin.
+  - Envoi Resend avec un délai maximal de 10 s (AbortController) ; un échec d'envoi est loggé (clé rédigée) sans changer la réponse au client.
+  - Document `otp/{hashPii(email)}` : `{ codeHash: string; expiresAt: Date; attempts: number }` avec `codeHash = hmacHex(PII_PEPPER, email + ":" + code)`.
+  - `requestOtp(rawEmail: string, ip: string, now: Date, deps): Promise<void>` — **même résultat dans tous les cas** ; n'envoie que si l'e-mail est un invité `@novetude.com` **actif** et que les limites le permettent ; un nouveau code remplace l'ancien.
+  - `verifyOtp(rawEmail: string, code: string, ip: string, now: Date): Promise<{ ok: true; token: string; expiresAt: Date } | { ok: false }>` — dans une **transaction** : code absent, expiré ou invité coupé → échec ; mauvais code → `attempts + 1`, au 5e échec suppression du code + `otp.locked` ; bon code → suppression du code + session invité 90 jours.
+  - Réponse HTTP de `request` : toujours `200 { message: "Si cette adresse est autorisée, un code vient d'être envoyé." }` (ou `429` si limite IP).
+  - E-mail (Resend, texte brut) — objet : `Votre code de connexion — Médéré Marketing Hub` ; corps : `Votre code : <code>. Il est valable 10 minutes et ne peut servir qu'une fois. Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.`
+
+- [ ] Tests : e-mail hors domaine, invité inconnu ou coupé → aucun envoi, même réponse ; code jamais en clair en base ; code valide à 9 min 59 s, refusé à 10 min ; code réutilisé → refusé ; 5 mauvais codes → verrouillé, le bon code ensuite refusé ; **deux `verifyOtp` simultanés avec le bon code → une seule session créée** ; succès → `otp.verify.success` audité sans PII.
+- [ ] Implémenter.
+- [ ] Commit proposé : `feat(auth): connexion invité Novétude par code e-mail`
+
+## Tâche 10 — Connexion équipe Google
+
+**Fichiers :** `src/lib/auth/google.ts`, `src/app/api/auth/google/route.ts`, `src/lib/firebase/client.ts`, `test/lib/auth/google.test.ts`.
+
+**Interfaces :**
+- Produit :
+  - Document `members/{hashPii(email)}` : `{ email: string; role: Exclude<Role, "guest">; active: boolean; updatedBy: string; updatedAt: Date }`.
+  - `verifyTeamLogin(idToken: string, deps: { verifyIdToken(t: string): Promise<{ email?: string; email_verified?: boolean }> }): Promise<{ ok: true; subjectKey: string; role: Role } | { ok: false; reason: "invalid_token" | "unverified" | "domain" | "not_member" | "inactive" }>`
+  - Route `POST /api/auth/google` : corps `{ idToken }` (Zod) → session équipe 30 jours, cookie ; réponse d'échec générique `403 { message: "Accès refusé." }`, raison détaillée seulement dans l'audit.
+  - `src/lib/firebase/client.ts` : `signInWithGoogle(): Promise<string>` (popup, renvoie l'ID token) puis **`signOut` Firebase immédiat** après l'échange.
+
+- [ ] Tests (vérificateur simulé) : token invalide, e-mail non vérifié, domaine autre, adresse absente de `members`, membre inactif → refus avec la bonne raison et aucune session ; membre actif → session avec son rôle.
+- [ ] Implémenter.
+- [ ] Commit proposé : `feat(auth): connexion équipe Médéré via Google et liste blanche`
+
+## Tâche 11 — Gardes d'accès, CSRF, déconnexion, page de connexion
+
+**Fichiers :** `src/lib/auth/require.ts`, `src/lib/security/same-origin.ts`, `src/app/api/auth/logout/route.ts`, `src/app/connexion/page.tsx`, `src/app/(app)/layout.tsx`, `src/app/(app)/page.tsx`, tests.
+
+**Interfaces :**
+- `requireSession(action: Action = "read"): Promise<Session>` — pour Server Components : sans session → `redirect("/connexion")` ; rôle insuffisant → `notFound()`.
+- `requireApiSession(request: Request, action: Action): Promise<Session | Response>` — pour les routes : `401` / `403` génériques.
+- `assertSameOrigin(request: Request): Response | null` — sur **toute** méthode autre que GET : en-tête `Origin` ≠ `APP_ORIGIN` → `403`.
+- `POST /api/auth/logout` : révoque la session courante, efface le cookie, audit `logout`.
+- `/connexion` : bouton « Se connecter avec Google » et formulaire « Invité Novétude » (e-mail → code). Libellés en français, sans emoji, accessibles au clavier.
+- `(app)/page.tsx` : « Connecté en tant que <e-mail> — rôle <rôle> » + bouton Déconnexion.
+
+- [ ] Tests : cookie absent, `"abc"`, jeton inconnu → redirection, jamais 500 ; POST sans `Origin` ou d'une autre origine → 403 ; viewer sur une action `manageAccess` → 403 ; déconnexion → session supprimée.
+- [ ] Implémenter.
+- [ ] Commit proposé : `feat(auth): gardes d'accès serveur, protection CSRF et déconnexion`
+
+## Tâche 12 — Gestion des accès (admin)
+
+**Fichiers :** `src/app/(app)/admin/acces/page.tsx`, `src/app/api/admin/members/route.ts`, `src/app/api/admin/guests/route.ts`, `src/app/api/admin/sessions/route.ts`, `src/lib/admin/access.ts`, tests.
+
+**Interfaces (produit) :**
+- `upsertMember(email, role, actor)`, `removeMember(email, actor)` — e-mail `@medere.fr` obligatoire ; retirer un membre révoque ses sessions.
+- `addGuest(email, actor)`, `revokeGuest(email, actor)` — e-mail `@novetude.com` obligatoire ; couper un invité révoque ses sessions et son code en cours.
+- `listAccess(): Promise<Array<{ email; kind: "member" | "guest"; role; status; activeSessions: number; lastSeenAt: Date | null }>>`
+- Toutes les routes : `requireApiSession(..., "manageAccess")` + `assertSameOrigin`, entrées validées par Zod, audit de chaque action.
+- Garde-fou : l'admin ne peut ni se retirer ni se rétrograder lui-même.
+
+- [ ] Tests : non-admin → 403 ; invité `@gmail.com` refusé ; **invité coupé → sa requête suivante (session encore non expirée) est refusée** ; retrait d'un membre → sessions supprimées ; l'admin ne peut pas se retirer.
+- [ ] Implémenter.
+- [ ] Commit proposé : `feat(admin): gestion des membres, des invités et des sessions`
+
+## Tâche 13 — En-têtes de sécurité, non-indexation, script d'amorçage
+
+**Fichiers :** `next.config.ts`, `src/app/robots.ts`, `scripts/seed-admin.ts`, `tests/e2e/security.spec.ts`.
+
+- [ ] En-têtes sur toutes les routes : `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, **`X-Robots-Tag: noindex, nofollow`**, et une CSP qui n'autorise que `'self'`, les origines Google/Firebase Auth nécessaires à la popup et la connexion vers Firebase Auth. Les scripts inline sont autorisés **par nonce**, sans `'unsafe-inline'` (mécanisme de nonce de la version Next installée).
+- [ ] `robots.ts` : `Disallow: /` pour tous.
+- [ ] `scripts/seed-admin.ts` : crée `members/{hash}` pour `dethie@medere.fr`, rôle `admin`, idempotent ; exécuté par Déthié (`.\node_modules\.bin\tsx scripts\seed-admin.ts`).
+- [ ] Test e2e (Playwright, build de production local) : `/` non connecté → `/connexion` ; tous les en-têtes ci-dessus présents ; `/robots.txt` contient `Disallow: /` ; aucune erreur console sur `/connexion`.
+- [ ] Commit proposé : `feat(security): en-têtes stricts, non-indexation et amorçage de l'admin`
+
+## Tâche 14 — Revue sécurité et mise en ligne de recette
+
+- [ ] Lancer le subagent **`security-reviewer`** (modèle le plus capable) sur l'ensemble de la branche : auth, sessions, OTP, admin, env, en-têtes. Traiter chaque point critique ou important par un test qui échoue puis passe.
+- [ ] Vérifier : `npm run lint ; npm run typecheck ; npm run test:coverage ; npm run test:rules ; npm run test:e2e` → tout passe, couverture 100 % sur `lib/security` et `lib/auth`.
+- [ ] Déthié : variables d'environnement Vercel (production), déploiement, `seed-admin`, puis recette manuelle :
+  - [ ] connexion Google avec `dethie@medere.fr` → rôle admin ;
+  - [ ] ajout d'un invité `@novetude.com` de test → code reçu depuis `notifications.medere.fr`, connexion OK ;
+  - [ ] invité coupé → déconnecté au rafraîchissement suivant ;
+  - [ ] `https://kpi-marketing.medere.fr/robots.txt` → `Disallow: /`.
+- [ ] Commit proposé : `docs: S1 socle sécurisé — revue sécurité et recette`
+
+---
+
+## Hors périmètre S1 (backlog)
+Synchronisations (S2), rapprochement et agrégats (S3), écrans du dashboard et export PDF (S4), migration de l'ancien board (S5), rapport mensuel automatique, SEMrush.
