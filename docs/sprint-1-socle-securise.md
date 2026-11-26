@@ -116,20 +116,22 @@
 
 ## Tâche 6 — Sessions
 
-**Fichiers :** `src/lib/auth/session.ts`, `src/lib/auth/cookie.ts`, `test/lib/auth/session.test.ts` (émulateur).
+**Fichiers :** `src/lib/auth/session.ts`, `src/lib/auth/cookie.ts`, `test/lib/auth/session.emulator.test.ts` (émulateur), `test/lib/auth/cookie.test.ts` (unitaire), `test/helpers/emulator-db.ts`, `vitest.config.emulator.mts`, `vitest.config.mts`, `firebase.json`, `package.json`.
+
+**Tests sur émulateur :** fichiers `*.emulator.test.ts`, exclus de `npm test`, lancés par **`npm run test:emulator`** (`firebase emulators:exec --project demo-medere-marketing-hub`, config `vitest.config.emulator.mts`, couverture propre). L'émulateur Firestore de ce projet écoute sur le **port 8181** (`firebase.json`), utilisé aussi par `test:rules`. La base est injectée par la fabrique `test/helpers/emulator-db.ts` (Admin SDK sans identifiant) et `vi.mock` de `getDb` ; la fabrique refuse de démarrer, avant tout appel réseau, si `FIRESTORE_EMULATOR_HOST` manque ou si le projet ne commence pas par `demo-`. Le hook pre-push ne lance pas `test:emulator`.
 
 **Interfaces :**
-- Consomme : `generateToken`, `sha256Hex` (T3), `getDb`, `COLLECTIONS` (T5), `Role` (T4).
+- Consomme : `generateToken`, `sha256Hex` (T3), `getDb`, `COLLECTIONS` (T5).
 - Produit :
   - `type SubjectType = "member" | "guest"`
-  - `type Session = { tokenHash: string; subjectType: SubjectType; subjectKey: string; role: Role; createdAt: Date; lastSeenAt: Date; expiresAt: Date }` (`subjectKey` = `hashPii(email)`)
-  - `TEAM_SESSION_MS = 30 j`, `GUEST_SESSION_MS = 90 j`, `TEAM_REFRESH_AFTER_MS = 24 h`
-  - `createSession(input: { subjectType; subjectKey; role }, now: Date): Promise<{ token: string; expiresAt: Date }>` — document `sessions/{sha256Hex(token)}` ; **le jeton n'est jamais stocké**.
-  - `getSession(token: string | undefined, now: Date): Promise<Session | null>` — absent ou mal formé → `null` sans lecture ; expiré → supprimé puis `null` ; membre avec `lastSeenAt` > 24 h → `expiresAt = now + 30 j` ; invité : jamais prolongé.
-  - `revokeSession(tokenHash: string): Promise<void>` ; `revokeAllForSubject(subjectKey: string): Promise<number>`
-  - `SESSION_COOKIE = "__Host-mh_session"` ; `sessionCookieAttributes(expiresAt: Date)` → `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=<secondes>`.
+  - `type Session = { tokenHash: string; subjectType: SubjectType; subjectKey: string; createdAt: Date; lastSeenAt: Date; expiresAt: Date }` (`subjectKey` = `hashPii(email)`). **Aucun rôle dans la session** : il est relu dans `members` / `guests` à chaque requête (T11).
+  - `TEAM_SESSION_MS = 30 j`, `GUEST_SESSION_MS = 90 j`, `TEAM_REFRESH_AFTER_MS = 24 h` (délai de réécriture de `lastSeenAt`, membre et invité).
+  - `createSession(input: { subjectType; subjectKey }, now: Date): Promise<{ token: string; expiresAt: Date }>` — document `sessions/{sha256Hex(token)}` ; **le jeton n'est jamais stocké** ; `subjectKey` doit être une empreinte hexadécimale de 64 caractères, sinon refus.
+  - `getSession(token: string | undefined, now: Date): Promise<Session | null>` — absent ou mal formé (autre que 43 caractères base64url) → `null` sans lecture ; expiré (`now >= expiresAt`) → supprimé puis `null` ; `lastSeenAt` > 24 h → `lastSeenAt = now`, et pour un membre `expiresAt = now + 30 j` ; invité : `expiresAt` **jamais** modifié ; session révoquée pendant cette mise à jour → `null`. `tokenHash` est l'ID du document (non stocké en champ).
+  - `revokeSession(tokenHash: string): Promise<void>` ; `revokeAllForSubject(subjectKey: string): Promise<number>` (suppression par lots).
+  - `SESSION_COOKIE = "__Host-mh_session"` ; `sessionCookieAttributes(expiresAt: Date, now: Date)` → `{ httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge }` (secondes, arrondi inférieur, jamais négatif, **jamais de `domain`**), au format de `cookies().set()` de Next.
 
-- [ ] Tests : ID du document = sha256 du jeton et le jeton n'apparaît dans aucun champ ; invité à J+90 − 1 s valide, à J+90 expiré et supprimé ; membre vu à J+29 prolongé à J+59 ; invité vu à J+89 non prolongé ; `revokeAllForSubject` supprime toutes ses sessions et rend leur nombre ; jeton `"abc"` → `null`.
+- [ ] Tests : ID du document = sha256 du jeton et le jeton n'apparaît dans aucun champ ; aucun champ `role` ; invité à J+90 − 1 s valide, à J+90 expiré et supprimé ; membre vu à J+29 prolongé à J+59 ; invité vu à J+89 non prolongé, `lastSeenAt` mis à jour ; `revokeAllForSubject` supprime toutes ses sessions et rend leur nombre ; jeton `"abc"` → `null` ; cookie : `secure: true`, `path: "/"`, aucun `domain`.
 - [ ] Implémenter.
 - [ ] Commit proposé : `feat(auth): sessions serveur hachées et révocables`
 
@@ -186,11 +188,11 @@
 **Interfaces :**
 - Produit :
   - Document `members/{hashPii(email)}` : `{ email: string; role: Exclude<Role, "guest">; active: boolean; updatedBy: string; updatedAt: Date }`.
-  - `verifyTeamLogin(idToken: string, deps: { verifyIdToken(t: string): Promise<{ email?: string; email_verified?: boolean }> }): Promise<{ ok: true; subjectKey: string; role: Role } | { ok: false; reason: "invalid_token" | "unverified" | "domain" | "not_member" | "inactive" }>`
+  - `verifyTeamLogin(idToken: string, deps: { verifyIdToken(t: string): Promise<{ email?: string; email_verified?: boolean }> }): Promise<{ ok: true; subjectKey: string } | { ok: false; reason: "invalid_token" | "unverified" | "domain" | "not_member" | "inactive" }>` — le membre doit être présent et actif dans `members` (rôle vérifié), mais **le rôle n'est pas recopié dans la session** : il est relu à chaque requête (T6, T11).
   - Route `POST /api/auth/google` : corps `{ idToken }` (Zod) → session équipe 30 jours, cookie ; réponse d'échec générique `403 { message: "Accès refusé." }`, raison détaillée seulement dans l'audit.
   - `src/lib/firebase/client.ts` : `signInWithGoogle(): Promise<string>` (popup, renvoie l'ID token) puis **`signOut` Firebase immédiat** après l'échange.
 
-- [ ] Tests (vérificateur simulé) : token invalide, e-mail non vérifié, domaine autre, adresse absente de `members`, membre inactif → refus avec la bonne raison et aucune session ; membre actif → session avec son rôle.
+- [ ] Tests (vérificateur simulé) : token invalide, e-mail non vérifié, domaine autre, adresse absente de `members`, membre inactif → refus avec la bonne raison et aucune session ; membre actif → session créée.
 - [ ] Implémenter.
 - [ ] Commit proposé : `feat(auth): connexion équipe Médéré via Google et liste blanche`
 
@@ -199,8 +201,8 @@
 **Fichiers :** `src/lib/auth/require.ts`, `src/lib/security/same-origin.ts`, `src/app/api/auth/logout/route.ts`, `src/app/connexion/page.tsx`, `src/app/(app)/layout.tsx`, `src/app/(app)/page.tsx`, tests.
 
 **Interfaces :**
-- `requireSession(action: Action = "read"): Promise<Session>` — pour Server Components : sans session → `redirect("/connexion")` ; rôle insuffisant → `notFound()`.
-- `requireApiSession(request: Request, action: Action): Promise<Session | Response>` — pour les routes : `401` / `403` génériques.
+- `requireSession(action: Action = "read"): Promise<{ session: Session; role: Role }>` — pour Server Components. **Relit le rôle à chaque requête** (la session n'en stocke pas, T6) : membre → `members/{subjectKey}` actif ; invité → `guests/{subjectKey}` au statut `active`, rôle `guest`. Une rétrogradation ou une coupure prend donc effet à la requête suivante. Sans session, ou sujet absent, inactif ou coupé → `redirect("/connexion")` ; rôle insuffisant → `notFound()`.
+- `requireApiSession(request: Request, action: Action): Promise<{ session: Session; role: Role } | Response>` — pour les routes, même relecture du rôle : `401` / `403` génériques.
 - `assertSameOrigin(request: Request): Response | null` — sur **toute** méthode autre que GET : en-tête `Origin` ≠ `APP_ORIGIN` → `403`.
 - `POST /api/auth/logout` : révoque la session courante, efface le cookie, audit `logout`.
 - `/connexion` : bouton « Se connecter avec Google » et formulaire « Invité Novétude » (e-mail → code). Libellés en français, sans emoji, accessibles au clavier.
@@ -238,7 +240,7 @@
 ## Tâche 14 — Revue sécurité et mise en ligne de recette
 
 - [ ] Lancer le subagent **`security-reviewer`** (modèle le plus capable) sur l'ensemble de la branche : auth, sessions, OTP, admin, env, en-têtes. Traiter chaque point critique ou important par un test qui échoue puis passe.
-- [ ] Vérifier : `npm run lint ; npm run typecheck ; npm run test:coverage ; npm run test:rules ; npm run test:e2e` → tout passe, couverture 100 % sur `lib/security` et `lib/auth`.
+- [ ] Vérifier : `npm run lint ; npm run typecheck ; npm run test:coverage ; npm run test:rules ; npm run test:emulator ; npm run test:e2e` → tout passe, couverture 100 % sur `lib/security` et `lib/auth`.
 - [ ] Retirer localhost des domaines autorisés Firebase Auth avant la mise en production.
 - [ ] Déthié : variables d'environnement Vercel (production), déploiement, `seed-admin`, puis recette manuelle :
   - [ ] connexion Google avec `dethie@medere.fr` → rôle admin ;

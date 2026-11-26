@@ -6,7 +6,16 @@
     "singleProjectMode": true,
     "firestore": {
       "host": "127.0.0.1",
-      "port": 8080
+      "port": 8181,
+      "websocketPort": 9160
+    },
+    "hub": {
+      "host": "127.0.0.1",
+      "port": 4410
+    },
+    "logging": {
+      "host": "127.0.0.1",
+      "port": 4510
     },
     "ui": {
       "enabled": false

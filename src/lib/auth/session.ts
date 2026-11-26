@@ -1,0 +1,160 @@
+import "server-only";
+
+import { type DocumentData, GrpcStatus, Timestamp } from "firebase-admin/firestore";
+
+import { getDb } from "@/lib/firestore/admin";
+import { COLLECTIONS } from "@/lib/firestore/collections";
+import { generateToken, sha256Hex } from "@/lib/security/crypto";
+
+export type SubjectType = "member" | "guest";
+
+/**
+ * Session serveur. Aucun rôle stocké : il est relu dans `members` / `guests`
+ * à chaque requête (Tâche 11), pour qu'une rétrogradation prenne effet aussitôt.
+ */
+export type Session = {
+  tokenHash: string;
+  subjectType: SubjectType;
+  /** `hashPii(email)` : jamais d'e-mail en clair dans `sessions`. */
+  subjectKey: string;
+  createdAt: Date;
+  lastSeenAt: Date;
+  expiresAt: Date;
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Équipe : 30 jours glissants. */
+export const TEAM_SESSION_MS = 30 * DAY_MS;
+/** Invité : 90 jours absolus, jamais prolongés. */
+export const GUEST_SESSION_MS = 90 * DAY_MS;
+/**
+ * Délai avant réécriture de `lastSeenAt` (membre et invité) ; pour un membre,
+ * la même écriture prolonge `expiresAt`.
+ */
+export const TEAM_REFRESH_AFTER_MS = DAY_MS;
+
+/** Format exact de `generateToken()` : 32 octets en base64url. */
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+/** Empreinte SHA-256 ou HMAC-SHA256 en hexadécimal minuscule. */
+const HEX_DIGEST_PATTERN = /^[0-9a-f]{64}$/;
+
+function sessions() {
+  return getDb().collection(COLLECTIONS.sessions);
+}
+
+function durationFor(subjectType: SubjectType): number {
+  return subjectType === "member" ? TEAM_SESSION_MS : GUEST_SESSION_MS;
+}
+
+function toSession(tokenHash: string, data: DocumentData | undefined): Session | null {
+  if (
+    (data?.subjectType !== "member" && data?.subjectType !== "guest") ||
+    typeof data.subjectKey !== "string" ||
+    !(data.createdAt instanceof Timestamp) ||
+    !(data.lastSeenAt instanceof Timestamp) ||
+    !(data.expiresAt instanceof Timestamp)
+  ) {
+    return null;
+  }
+  return {
+    tokenHash,
+    subjectType: data.subjectType,
+    subjectKey: data.subjectKey,
+    createdAt: data.createdAt.toDate(),
+    lastSeenAt: data.lastSeenAt.toDate(),
+    expiresAt: data.expiresAt.toDate(),
+  };
+}
+
+function isNotFound(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === GrpcStatus.NOT_FOUND
+  );
+}
+
+/**
+ * Crée une session : document `sessions/{sha256Hex(token)}`. Le jeton n'est jamais
+ * stocké ; il n'est renvoyé qu'ici, pour le cookie.
+ */
+export async function createSession(
+  input: { subjectType: SubjectType; subjectKey: string },
+  now: Date,
+): Promise<{ token: string; expiresAt: Date }> {
+  if (!HEX_DIGEST_PATTERN.test(input.subjectKey)) {
+    // Garde-fou : une adresse en clair ne doit jamais atterrir dans `sessions`.
+    throw new Error("subjectKey invalide : empreinte hexadécimale de 64 caractères attendue.");
+  }
+  const token = generateToken();
+  const expiresAt = new Date(now.getTime() + durationFor(input.subjectType));
+  await sessions().doc(sha256Hex(token)).create({
+    subjectType: input.subjectType,
+    subjectKey: input.subjectKey,
+    createdAt: now,
+    lastSeenAt: now,
+    expiresAt,
+  });
+  return { token, expiresAt };
+}
+
+/**
+ * Session valide pour ce jeton, ou `null`.
+ * - absent ou mal formé → `null` sans lecture ;
+ * - expirée (`now >= expiresAt`) → supprimée puis `null` ;
+ * - `lastSeenAt` plus vieux que 24 h → `lastSeenAt = now`, et pour un membre
+ *   `expiresAt = now + 30 j` ; un invité n'est jamais prolongé ;
+ * - révoquée pendant cette mise à jour → `null` (jamais d'erreur).
+ */
+export async function getSession(token: string | undefined, now: Date): Promise<Session | null> {
+  if (token === undefined || !TOKEN_PATTERN.test(token)) return null;
+
+  const tokenHash = sha256Hex(token);
+  const ref = sessions().doc(tokenHash);
+  const session = toSession(tokenHash, (await ref.get()).data());
+  if (!session) return null;
+
+  if (now.getTime() >= session.expiresAt.getTime()) {
+    await ref.delete();
+    return null;
+  }
+
+  if (now.getTime() - session.lastSeenAt.getTime() <= TEAM_REFRESH_AFTER_MS) return session;
+
+  const refreshed: Session = {
+    ...session,
+    lastSeenAt: now,
+    expiresAt:
+      session.subjectType === "member"
+        ? new Date(now.getTime() + TEAM_SESSION_MS)
+        : session.expiresAt,
+  };
+  try {
+    // `update` échoue si le document n'existe plus : une session révoquée
+    // n'est jamais recréée.
+    await ref.update({ lastSeenAt: refreshed.lastSeenAt, expiresAt: refreshed.expiresAt });
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
+  return refreshed;
+}
+
+/** Révoque une session (suppression immédiate). Empreinte mal formée → aucune opération. */
+export async function revokeSession(tokenHash: string): Promise<void> {
+  if (!HEX_DIGEST_PATTERN.test(tokenHash)) return;
+  await sessions().doc(tokenHash).delete();
+}
+
+/** Révoque toutes les sessions d'un sujet ; rend leur nombre. Clé mal formée → 0. */
+export async function revokeAllForSubject(subjectKey: string): Promise<number> {
+  if (!HEX_DIGEST_PATTERN.test(subjectKey)) return 0;
+  const snapshot = await sessions().where("subjectKey", "==", subjectKey).get();
+  const writer = getDb().bulkWriter();
+  const deletions = snapshot.docs.map((doc) => writer.delete(doc.ref));
+  await writer.close();
+  await Promise.all(deletions);
+  return snapshot.size;
+}

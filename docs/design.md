@@ -140,7 +140,7 @@ Les rôles de l'équipe sont attribués par une **liste blanche** gérée par l'
   - Jeton aléatoire 256 bits dans un cookie `HttpOnly`, `Secure`, `SameSite=Lax` ; seul son **haché** est stocké dans `sessions/`.
   - Durée : **90 jours** pour `guest` ; 30 jours glissants proposés pour l'équipe.
   - **Révocation immédiate** (suppression du document) : déconnexion d'un invité, d'un appareil, ou de tout le monde.
-  - Le rôle est relu côté serveur à chaque requête ; jamais déduit du client.
+  - Le rôle est relu côté serveur à chaque requête (dans `members` / `guests`) ; jamais déduit du client, jamais stocké dans la session : une rétrogradation prend effet immédiatement.
 - **Journal d'audit** : connexions, échecs, codes demandés, invités ajoutés/coupés, resyncs — sans PII en clair (e-mails hachés, cf. `hashPii()` de Prospection).
 
 ### 7.3 Durcissement

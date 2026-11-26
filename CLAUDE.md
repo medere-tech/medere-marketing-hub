@@ -44,7 +44,7 @@ Remplace à terme `medere-marketing-board.vercel.app` (CRA + Firebase RTDB + PIN
 - **Scripts d'installation npm** : ceux de `re2`, `protobufjs` et `@firebase/util` (dépendances de `firebase-tools` / `firebase`) sont **volontairement non approuvés** (`allowScripts`) ; l'émulateur et les tests fonctionnent sans eux.
 - **Commits** : conventionnels, en français (`feat:`, `fix:`, `chore:`, `docs:`…), **exécutés par Déthié uniquement** (§5, règle 6).
 
-Scripts : `dev`, `build`, `start`, `lint`, `typecheck`, `test`, `test:rules`, `test:e2e`, `test:coverage`.
+Scripts : `dev`, `build`, `start`, `lint`, `typecheck`, `test`, `test:rules`, `test:emulator`, `test:e2e`, `test:coverage`. `test:rules` et `test:emulator` utilisent l'émulateur Firestore de ce projet sur le port **8181** (`firebase.json`), projet `demo-medere-marketing-hub` uniquement.
 
 ---
 
@@ -78,6 +78,8 @@ Les pratiques de medere-prospection et medere-dendreo-dashboard sont un point de
 
 Interdits complémentaires : ne jamais supprimer ni modifier un fichier de `docs/` sans demande explicite ; ne jamais laisser un correctif provisoire en place.
 
+`npm run test:emulator` est obligatoire avant toute proposition de commit touchant `src/lib/auth`, `src/lib/audit` ou `src/lib/firestore`.
+
 ---
 
 ## 6. Méthode de travail (sprints)
@@ -94,6 +96,8 @@ On avance par **sprints numérotés**, comme sur `medere-prospection` et `medere
 | S5 — Migration & bascule | Migration RTDB, recette, retrait de l'ancien board | À venir |
 
 Tu ne débordes pas du périmètre de la tâche en cours.
+
+Backlog transverse : CI GitHub Actions (tests unitaires, règles, émulateur) sur push et PR.
 
 ---
 
