@@ -35,11 +35,13 @@ Remplace à terme `medere-marketing-board.vercel.app` (CRA + Firebase RTDB + PIN
 - **OS** : Windows 11, terminal **PowerShell**. Toutes les commandes que tu proposes sont en PowerShell.
 - **Node** : Node 24 LTS (décision de Déthié, 25/11/2026)
 - **Langage** : TypeScript strict (`strict`, `noUncheckedIndexedAccess`). Pas de `any`, pas de `@ts-ignore`.
-- **App** : Next.js (App Router, rendu serveur, sans Tailwind), déployée sur **Vercel**.
-- **Données** : **Firestore**, accessible **uniquement** via l'Admin SDK côté serveur (`firestore.rules` = tout refusé). Firebase Auth côté client sert **seulement** à prouver l'identité Google ; la session est la nôtre (cookie `HttpOnly`, jeton haché en base).
+- **App** : Next.js (App Router, rendu serveur, sans Tailwind), déployée sur **Vercel** ; fonctions en région **`cdg1` (Paris)**, fixée dans `vercel.json`.
+- **Données** : **Firestore** (région **`europe-west9` (Paris)**), accessible **uniquement** via l'Admin SDK côté serveur (`firestore.rules` = tout refusé). Firebase Auth côté client sert **seulement** à prouver l'identité Google ; la session est la nôtre (cookie `HttpOnly`, jeton haché en base).
+- **Synchronisations** : projet sur **Vercel Hobby** (crons limités à une exécution par jour). Sync **horaire** des deals HubSpot déclenchée par un **workflow GitHub Actions planifié** qui appelle une route protégée de l'app (secret partagé, comparaison en temps constant), avec reprise depuis le **dernier curseur réussi** (insensible aux retards ou exécutions perdues de GitHub). Syncs quotidiennes (Airtable, GA4, e-mails) en **cron Vercel**.
 - **Services** : Resend (codes invités, domaine d'envoi `notifications.medere.fr`), Upstash Redis région UE (limites de débit), `zod`, `pino`.
 - **Tests** : `vitest` (unitaires), `@firebase/rules-unit-testing` (règles, émulateur), `playwright` (e2e).
 - **Qualité** : ESLint + Prettier ; Husky (pre-commit `lint-staged`, pre-push `tsc` puis `vitest run`). Les hooks n'appellent **jamais** `npm`/`npx` : binaires de `node_modules/.bin` + bloc PATH Windows (BUG-001 de `medere-prospection`).
+- **Scripts d'installation npm** : ceux de `re2`, `protobufjs` et `@firebase/util` (dépendances de `firebase-tools` / `firebase`) sont **volontairement non approuvés** (`allowScripts`) ; l'émulateur et les tests fonctionnent sans eux.
 - **Commits** : conventionnels, en français (`feat:`, `fix:`, `chore:`, `docs:`…), **exécutés par Déthié uniquement** (§5, règle 6).
 
 Scripts : `dev`, `build`, `start`, `lint`, `typecheck`, `test`, `test:rules`, `test:e2e`, `test:coverage`.

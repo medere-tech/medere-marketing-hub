@@ -34,7 +34,7 @@
 
 ## Prérequis (Déthié, avant la tâche 5)
 
-- [ ] Projet Firebase **`medere-marketing-hub`** (nouveau, distinct de l'ancien board) ; Firestore en mode natif, région **`europe-west1`**.
+- [ ] Projet Firebase **`medere-marketing-hub`** (nouveau, distinct de l'ancien board) ; Firestore en mode natif, région **`europe-west9` (Paris)**.
 - [ ] Firebase Auth : fournisseur **Google** activé ; domaines autorisés `localhost` et `kpi-marketing.medere.fr`.
 - [ ] Compte de service Admin SDK → `FIREBASE_CLIENT_EMAIL` et `FIREBASE_PRIVATE_KEY` dans `.env.local` (jamais dans la conversation).
 - [ ] Resend : domaine **`notifications.medere.fr`** vérifié (enregistrements DNS chez OVH), clé API à envoi seul.
@@ -62,7 +62,7 @@
 
 **Interfaces :**
 - Produit : `parseEnv(raw: Record<string, string | undefined>): Env` ; `getEnv(): Env` (mémoïsé, lit `process.env`, appelé uniquement côté serveur) ; `class EnvError extends Error` dont le message **liste les noms manquants, jamais les valeurs**.
-- `Env` : `APP_ORIGIN` (URL https, ou `http://localhost:3000` hors production), `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL` (e-mail), `FIREBASE_PRIVATE_KEY` (commence par `-----BEGIN PRIVATE KEY-----`, `\n` échappés convertis), `PII_PEPPER` (≥ 32 caractères), `RESEND_API_KEY` (préfixe `re_`), `RESEND_FROM` (= `Médéré Marketing Hub <codes@notifications.medere.fr>`), `UPSTASH_REDIS_REST_URL` (https), `UPSTASH_REDIS_REST_TOKEN`.
+- `Env` : `APP_ORIGIN` (origine nue ; sur Vercel, `VERCEL_ENV` défini → https obligatoire ; en local sans `VERCEL_ENV` → https, ou http seulement pour `localhost` / `127.0.0.1`), `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL` (e-mail), `FIREBASE_PRIVATE_KEY` (commence par `-----BEGIN PRIVATE KEY-----`, `\n` échappés convertis), `PII_PEPPER` (≥ 32 caractères), `RESEND_API_KEY` (préfixe `re_`), `RESEND_FROM` (= `Médéré Marketing Hub <codes@notifications.medere.fr>`), `UPSTASH_REDIS_REST_URL` (https), `UPSTASH_REDIS_REST_TOKEN`.
 
 - [ ] Tests : env complet → objet typé ; une variable manquante → `EnvError` dont le message contient son nom et **pas** la valeur des autres ; `PII_PEPPER` de 31 caractères → refus ; clé privée avec `\n` littéraux → convertie.
 - [ ] Implémenter avec Zod.
@@ -103,7 +103,7 @@
 
 ## Tâche 5 — Firestore serveur et règles « tout refusé »
 
-**Fichiers :** `src/lib/firestore/admin.ts`, `src/lib/firestore/collections.ts`, `firestore.rules`, `firebase.json`, `.firebaserc`, `test/rules/deny-all.test.ts`, `vitest.config.firestore-rules.ts`.
+**Fichiers :** `src/lib/firestore/admin.ts`, `src/lib/firestore/collections.ts`, `firestore.rules`, `firebase.json`, `.firebaserc`, `test/rules/deny-all.test.ts`, `vitest.config.firestore-rules.mts`.
 
 **Interfaces (produit) :**
 - `getDb(): Firestore` — singleton Admin SDK initialisé depuis `getEnv()`.
@@ -239,6 +239,7 @@
 
 - [ ] Lancer le subagent **`security-reviewer`** (modèle le plus capable) sur l'ensemble de la branche : auth, sessions, OTP, admin, env, en-têtes. Traiter chaque point critique ou important par un test qui échoue puis passe.
 - [ ] Vérifier : `npm run lint ; npm run typecheck ; npm run test:coverage ; npm run test:rules ; npm run test:e2e` → tout passe, couverture 100 % sur `lib/security` et `lib/auth`.
+- [ ] Retirer localhost des domaines autorisés Firebase Auth avant la mise en production.
 - [ ] Déthié : variables d'environnement Vercel (production), déploiement, `seed-admin`, puis recette manuelle :
   - [ ] connexion Google avec `dethie@medere.fr` → rôle admin ;
   - [ ] ajout d'un invité `@novetude.com` de test → code reçu depuis `notifications.medere.fr`, connexion OK ;

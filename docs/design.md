@@ -75,7 +75,10 @@ Principes :
 - **Les pages lisent des agrégats pré-calculés** (un document par mois et par vue). Les API tierces ne sont jamais sur le chemin d'affichage → affichage instantané, insensible aux lenteurs/quotas des sources.
 - **Syncs idempotentes** (upsert par identifiant source), avec reprise incrémentale (curseur de dernière modification) et re-sync complet possible.
 - Fréquence (établie en S0) : **deals HubSpot inbound toutes les heures** (pour figer leur source), Airtable, GA4 et e-mails **chaque nuit**, + bouton « Resynchroniser » (admin), protégé et limité.
+- Hébergement (décision de Déthié) : le projet reste sur **Vercel Hobby**, où les crons sont limités à une exécution par jour. La synchronisation **horaire** des deals HubSpot est donc déclenchée par un **workflow GitHub Actions planifié** qui appelle une route protégée de l'app (secret partagé, comparaison en temps constant). Elle reprend toujours depuis le **dernier curseur réussi**, ce qui la rend insensible aux retards ou aux exécutions perdues de GitHub. Les synchronisations quotidiennes (Airtable, GA4, e-mails) restent en **cron Vercel**.
 - Chaque sync écrit un **journal de run** (début, fin, nombre de lignes, erreurs sans PII). L'UI affiche « Données à jour au … » et une alerte si la dernière sync a échoué.
+- Fonctions Vercel en région cdg1 (Paris), fixée dans vercel.json.
+- Firestore en région europe-west9 (Paris).
 
 ### Modèle Firestore (indicatif, figé en S1 dans `docs/firestore-model.md`)
 - `raw_hubspot_deals/{dealId}`, `raw_hubspot_contacts/{contactId}`, `raw_hubspot_emails/{emailId}`, `raw_airtable_registrations/{recordId}`, `raw_ga4_daily/{date_channel}` — champs strictement nécessaires.
