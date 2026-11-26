@@ -24,7 +24,8 @@
 .DS_Store
 *.pem
 
-# debug
+# debug (tout fichier de log, quel que soit l'outil qui l'écrit)
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -45,6 +46,7 @@ ui-debug.log
 
 # fichiers de contexte locaux
 CLAUDE.local.md
+.claude/settings.local.json
 
 # vercel
 .vercel

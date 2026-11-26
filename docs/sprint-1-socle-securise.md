@@ -81,8 +81,9 @@
 - `normalizeEmail(raw: string): string | null` — trim, minuscules, NFC ; `null` si pas exactement un `@` ou caractère de contrôle.
 - `hashPii(value: string, pepper: string): string` — `hmacHex(pepper, value)`.
 - `redact(text: string, secrets: string[]): string` — remplace chaque secret par `***`.
+- `subjectKeyFor(rawEmail: string, pepper: string): string | null` — `normalizeEmail` puis `hashPii` (`null` si l'adresse est refusée par `normalizeEmail`). **Seule fonction autorisée pour calculer un `subjectKey`** (T6, T9, T10, T12) : sans elle, une même adresse écrite avec une autre casse donnerait deux sujets, et `revokeAllForSubject` en oublierait un. **Implémentation prévue en Tâche 9** (première tâche qui en a besoin).
 
-- [ ] Tests : longueur/alphabet du jeton ; 10 000 OTP tous de 6 chiffres ; `safeEqualHex` vrai/faux/longueurs différentes ; `normalizeEmail(" Dethie@MEDERE.fr ")` = `dethie@medere.fr` ; `"a@b@c"` → `null` ; `redact` masque toutes les occurrences.
+- [ ] Tests : longueur/alphabet du jeton ; 10 000 OTP tous de 6 chiffres ; `safeEqualHex` vrai/faux/longueurs différentes ; `normalizeEmail(" Prenom.Nom@MEDERE.fr ")` = `prenom.nom@medere.fr` ; `"a@b@c"` → `null` ; `redact` masque toutes les occurrences.
 - [ ] Implémenter.
 - [ ] Commit proposé : `feat(security): primitives crypto et hachage des données personnelles`
 
@@ -128,7 +129,7 @@
   - `TEAM_SESSION_MS = 30 j`, `GUEST_SESSION_MS = 90 j`, `TEAM_REFRESH_AFTER_MS = 24 h` (délai de réécriture de `lastSeenAt`, membre et invité).
   - `createSession(input: { subjectType; subjectKey }, now: Date): Promise<{ token: string; expiresAt: Date }>` — document `sessions/{sha256Hex(token)}` ; **le jeton n'est jamais stocké** ; `subjectKey` doit être une empreinte hexadécimale de 64 caractères, sinon refus.
   - `getSession(token: string | undefined, now: Date): Promise<Session | null>` — absent ou mal formé (autre que 43 caractères base64url) → `null` sans lecture ; expiré (`now >= expiresAt`) → supprimé puis `null` ; `lastSeenAt` > 24 h → `lastSeenAt = now`, et pour un membre `expiresAt = now + 30 j` ; invité : `expiresAt` **jamais** modifié ; session révoquée pendant cette mise à jour → `null`. `tokenHash` est l'ID du document (non stocké en champ).
-  - `revokeSession(tokenHash: string): Promise<void>` ; `revokeAllForSubject(subjectKey: string): Promise<number>` (suppression par lots).
+  - `revokeSession(tokenHash: string): Promise<void>` ; `revokeAllForSubject(subjectKey: string): Promise<number>` — supprime par lots de 500 (`.limit(500)`) jusqu'à un lot vide et rend le nombre supprimé ; si une suppression échoue, lève une erreur générique « révocation incomplète ».
   - `SESSION_COOKIE = "__Host-mh_session"` ; `sessionCookieAttributes(expiresAt: Date, now: Date)` → `{ httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge }` (secondes, arrondi inférieur, jamais négatif, **jamais de `domain`**), au format de `cookies().set()` de Next.
 
 - [ ] Tests : ID du document = sha256 du jeton et le jeton n'apparaît dans aucun champ ; aucun champ `role` ; invité à J+90 − 1 s valide, à J+90 expiré et supprimé ; membre vu à J+29 prolongé à J+59 ; invité vu à J+89 non prolongé, `lastSeenAt` mis à jour ; `revokeAllForSubject` supprime toutes ses sessions et rend leur nombre ; jeton `"abc"` → `null` ; cookie : `secure: true`, `path: "/"`, aucun `domain`.
@@ -168,6 +169,7 @@
 
 **Interfaces :**
 - Consomme : T3, T4, T5, T6, T7, T8.
+- Tout `subjectKey` (documents `guests` et `otp`, session invité) est calculé **uniquement** par `subjectKeyFor(rawEmail, PII_PEPPER)` (T3).
 - Produit :
   - Document `guests/{hashPii(email)}` : `{ email: string; status: "active" | "revoked"; addedBy: string; addedAt: Date }`. Avec `members`, c'est la seule collection où un e-mail est stocké en clair, parce que l'admin en a besoin ; il n'est affiché que sur la page admin.
   - Envoi Resend avec un délai maximal de 10 s (AbortController) ; un échec d'envoi est loggé (clé rédigée) sans changer la réponse au client.
@@ -186,6 +188,7 @@
 **Fichiers :** `src/lib/auth/google.ts`, `src/app/api/auth/google/route.ts`, `src/lib/firebase/client.ts`, `test/lib/auth/google.test.ts`.
 
 **Interfaces :**
+- Tout `subjectKey` (document `members`, session équipe) est calculé **uniquement** par `subjectKeyFor(rawEmail, PII_PEPPER)` (T3).
 - Produit :
   - Document `members/{hashPii(email)}` : `{ email: string; role: Exclude<Role, "guest">; active: boolean; updatedBy: string; updatedAt: Date }`.
   - `verifyTeamLogin(idToken: string, deps: { verifyIdToken(t: string): Promise<{ email?: string; email_verified?: boolean }> }): Promise<{ ok: true; subjectKey: string } | { ok: false; reason: "invalid_token" | "unverified" | "domain" | "not_member" | "inactive" }>` — le membre doit être présent et actif dans `members` (rôle vérifié), mais **le rôle n'est pas recopié dans la session** : il est relu à chaque requête (T6, T11).
@@ -203,6 +206,8 @@
 **Interfaces :**
 - `requireSession(action: Action = "read"): Promise<{ session: Session; role: Role }>` — pour Server Components. **Relit le rôle à chaque requête** (la session n'en stocke pas, T6) : membre → `members/{subjectKey}` actif ; invité → `guests/{subjectKey}` au statut `active`, rôle `guest`. Une rétrogradation ou une coupure prend donc effet à la requête suivante. Sans session, ou sujet absent, inactif ou coupé → `redirect("/connexion")` ; rôle insuffisant → `notFound()`.
 - `requireApiSession(request: Request, action: Action): Promise<{ session: Session; role: Role } | Response>` — pour les routes, même relecture du rôle : `401` / `403` génériques.
+- `requireSession` / `requireApiSession` **attrapent toute erreur Firestore** (lecture de la session, de `members` / `guests`, suppression, mise à jour) et répondent comme « pas de session » (redirection ou `401`), **jamais 500** ; l'erreur est loggée côté serveur, sans PII et jetons rédigés.
+- Prolongation d'une session équipe : le cookie est **reposé** (`Max-Age` à jour, `sessionCookieAttributes`) dans un **Route Handler ou une Server Action**, jamais dans un Server Component (qui ne peut pas poser de cookie).
 - `assertSameOrigin(request: Request): Response | null` — sur **toute** méthode autre que GET : en-tête `Origin` ≠ `APP_ORIGIN` → `403`.
 - `POST /api/auth/logout` : révoque la session courante, efface le cookie, audit `logout`.
 - `/connexion` : bouton « Se connecter avec Google » et formulaire « Invité Novétude » (e-mail → code). Libellés en français, sans emoji, accessibles au clavier.
@@ -233,7 +238,7 @@
 
 - [ ] En-têtes sur toutes les routes : `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, **`X-Robots-Tag: noindex, nofollow`**, et une CSP qui n'autorise que `'self'`, les origines Google/Firebase Auth nécessaires à la popup et la connexion vers Firebase Auth. Les scripts inline sont autorisés **par nonce**, sans `'unsafe-inline'` (mécanisme de nonce de la version Next installée).
 - [ ] `robots.ts` : `Disallow: /` pour tous.
-- [ ] `scripts/seed-admin.ts` : crée `members/{hash}` pour `dethie@medere.fr`, rôle `admin`, idempotent ; exécuté par Déthié (`.\node_modules\.bin\tsx scripts\seed-admin.ts`).
+- [ ] `scripts/seed-admin.ts` : crée `members/{subjectKeyFor(adresse)}` pour l'adresse **reçue en argument**, rôle `admin`, idempotent ; **aucune adresse en dur** dans le script ; exécuté par Déthié (`.\node_modules\.bin\tsx scripts\seed-admin.ts <adresse>`).
 - [ ] Test e2e (Playwright, build de production local) : `/` non connecté → `/connexion` ; tous les en-têtes ci-dessus présents ; `/robots.txt` contient `Disallow: /` ; aucune erreur console sur `/connexion`.
 - [ ] Commit proposé : `feat(security): en-têtes stricts, non-indexation et amorçage de l'admin`
 
@@ -242,8 +247,9 @@
 - [ ] Lancer le subagent **`security-reviewer`** (modèle le plus capable) sur l'ensemble de la branche : auth, sessions, OTP, admin, env, en-têtes. Traiter chaque point critique ou important par un test qui échoue puis passe.
 - [ ] Vérifier : `npm run lint ; npm run typecheck ; npm run test:coverage ; npm run test:rules ; npm run test:emulator ; npm run test:e2e` → tout passe, couverture 100 % sur `lib/security` et `lib/auth`.
 - [ ] Retirer localhost des domaines autorisés Firebase Auth avant la mise en production.
+- [ ] Déthié (console Firebase) : activer la **politique TTL Firestore** sur `sessions.expiresAt` et `otp.expiresAt`, pour purger les sessions et codes abandonnés.
 - [ ] Déthié : variables d'environnement Vercel (production), déploiement, `seed-admin`, puis recette manuelle :
-  - [ ] connexion Google avec `dethie@medere.fr` → rôle admin ;
+  - [ ] connexion Google avec `prenom.nom@medere.fr` → rôle admin ;
   - [ ] ajout d'un invité `@novetude.com` de test → code reçu depuis `notifications.medere.fr`, connexion OK ;
   - [ ] invité coupé → déconnecté au rafraîchissement suivant ;
   - [ ] `https://kpi-marketing.medere.fr/robots.txt` → `Disallow: /`.

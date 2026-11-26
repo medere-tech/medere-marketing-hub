@@ -9,12 +9,13 @@ let db: Firestore | undefined;
 
 /**
  * Firestore via l'Admin SDK (serveur uniquement, singleton).
- * Réutilise l'application déjà initialisée (rechargement à chaud de Next en dev).
+ * Réutilise uniquement l'application "[DEFAULT]" déjà initialisée (rechargement à
+ * chaud de Next en dev) ; une application nommée n'est jamais réutilisée.
  */
 export function getDb(): Firestore {
   if (db) return db;
   const app =
-    getApps()[0] ??
+    getApps().find((existing) => existing.name === "[DEFAULT]") ??
     (() => {
       const env = getEnv();
       return initializeApp({

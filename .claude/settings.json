@@ -10,7 +10,16 @@
       "PowerShell(git push *)",
       "PowerShell(git merge *)",
       "PowerShell(Remove-Item * -Recurse*)",
-      "PowerShell(firebase deploy *)"
+      "PowerShell(firebase deploy *)",
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Read(./.env.*.local)",
+      "Bash(cat .env)",
+      "Bash(cat .env.local)",
+      "Bash(cat .env.*.local)",
+      "PowerShell(Get-Content .env)",
+      "PowerShell(Get-Content .env.local)",
+      "PowerShell(Get-Content .env.*.local)"
     ]
   }
 }

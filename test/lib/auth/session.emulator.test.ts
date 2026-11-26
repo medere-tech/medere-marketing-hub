@@ -1,4 +1,10 @@
-import { DocumentReference, type Firestore, Timestamp } from "firebase-admin/firestore";
+import {
+  BulkWriter,
+  DocumentReference,
+  type Firestore,
+  Query,
+  Timestamp,
+} from "firebase-admin/firestore";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -304,5 +310,54 @@ describe("revokeAllForSubject", () => {
   it("clé mal formée → 0 sans lecture", async () => {
     expect(await revokeAllForSubject("pas-une-empreinte")).toBe(0);
     expect(getDbMock).not.toHaveBeenCalled();
+  });
+
+  it("suppression en échec → erreur générique « révocation incomplète », aucun rejet non géré", async () => {
+    await createSession({ subjectType: "member", subjectKey: MEMBER_KEY }, T0);
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    const realDelete = BulkWriter.prototype.delete;
+    vi.spyOn(BulkWriter.prototype, "delete").mockImplementation(function (
+      this: BulkWriter,
+      ...args: Parameters<BulkWriter["delete"]>
+    ) {
+      // L'écriture part réellement, mais son résultat est un échec définitif.
+      return realDelete.apply(this, args).then(() => {
+        throw new Error("panne simulée");
+      });
+    });
+
+    try {
+      await expect(revokeAllForSubject(MEMBER_KEY)).rejects.toThrow(/^révocation incomplète$/);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("pagination par lots de 500 : 501 sessions → 501, plus aucun document", async () => {
+    const firstBatch = sessionsCollection().firestore.batch();
+    const secondBatch = sessionsCollection().firestore.batch();
+    // Création directe en deux lots (limite de 500 écritures par lot).
+    for (let i = 0; i < 501; i += 1) {
+      const target = i < 400 ? firstBatch : secondBatch;
+      target.set(sessionsCollection().doc(sha256Hex(`session-test-${i}`)), {
+        subjectType: "member",
+        subjectKey: MEMBER_KEY,
+        createdAt: T0,
+        lastSeenAt: T0,
+        expiresAt: at(30),
+      });
+    }
+    await firstBatch.commit();
+    await secondBatch.commit();
+    const limitSpy = vi.spyOn(Query.prototype, "limit");
+
+    expect(await revokeAllForSubject(MEMBER_KEY)).toBe(501);
+
+    expect(limitSpy).toHaveBeenCalledWith(500);
+    expect((await sessionsCollection().get()).size).toBe(0);
   });
 });

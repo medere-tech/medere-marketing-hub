@@ -17,8 +17,8 @@ describe("domaines", () => {
   });
 
   it("e-mail équipe : accepté, y compris après normalisation (casse, espaces)", () => {
-    expect(isTeamEmail("dethie@medere.fr")).toBe(true);
-    expect(isTeamEmail("  Dethie@MEDERE.FR ")).toBe(true);
+    expect(isTeamEmail("prenom.nom@medere.fr")).toBe(true);
+    expect(isTeamEmail("  Prenom.Nom@MEDERE.FR ")).toBe(true);
   });
 
   it("e-mail invité : accepté, y compris après normalisation", () => {

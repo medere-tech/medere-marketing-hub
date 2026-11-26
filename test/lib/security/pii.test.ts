@@ -5,7 +5,7 @@ import { hashPii, normalizeEmail, redact } from "@/lib/security/pii";
 
 describe("normalizeEmail", () => {
   it("trim + minuscules", () => {
-    expect(normalizeEmail(" Dethie@MEDERE.fr ")).toBe("dethie@medere.fr");
+    expect(normalizeEmail(" Prenom.Nom@MEDERE.fr ")).toBe("prenom.nom@medere.fr");
   });
 
   it("normalise en NFC (é décomposé → é composé)", () => {
@@ -36,22 +36,22 @@ describe("normalizeEmail", () => {
 
   it("caractère de contrôle → null", () => {
     expect(normalizeEmail("dethie\u0000@medere.fr")).toBeNull();
-    expect(normalizeEmail("dethie@medere.fr\r\nBcc: x@evil.io")).toBeNull();
-    expect(normalizeEmail("dethie@mede\u007fre.fr")).toBeNull();
-    expect(normalizeEmail("dethie@mede\u0085re.fr")).toBeNull();
+    expect(normalizeEmail("prenom.nom@medere.fr\r\nBcc: x@evil.io")).toBeNull();
+    expect(normalizeEmail("prenom.nom@mede\u007fre.fr")).toBeNull();
+    expect(normalizeEmail("prenom.nom@mede\u0085re.fr")).toBeNull();
   });
 });
 
 describe("hashPii", () => {
   it("vaut hmacHex(pepper, valeur)", () => {
     const pepper = "p".repeat(32);
-    expect(hashPii("dethie@medere.fr", pepper)).toBe(hmacHex(pepper, "dethie@medere.fr"));
+    expect(hashPii("prenom.nom@medere.fr", pepper)).toBe(hmacHex(pepper, "prenom.nom@medere.fr"));
   });
 
   it("ne contient pas la valeur en clair et dépend du pepper", () => {
-    const hash = hashPii("dethie@medere.fr", "p".repeat(32));
+    const hash = hashPii("prenom.nom@medere.fr", "p".repeat(32));
     expect(hash).toMatch(/^[0-9a-f]{64}$/);
-    expect(hash).not.toBe(hashPii("dethie@medere.fr", "q".repeat(32)));
+    expect(hash).not.toBe(hashPii("prenom.nom@medere.fr", "q".repeat(32)));
   });
 });
 

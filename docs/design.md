@@ -172,9 +172,7 @@ Les rôles de l'équipe sont attribués par une **liste blanche** gérée par l'
 | S5 — Migration & bascule | Migration RTDB, recette, retrait de l'ancien board | Mise en production |
 
 ## 11. Actions sécurité immédiates (hors sprints, avant S1)
-1. Passer en **privé** `medere-tech/kpis-marketing-medere` (contient config Firebase, PIN et `CLAUDE.local.md` commités) ainsi que les autres repos publics de `medere-tech`.
-2. **Changer le PIN éditeur** de l'ancien board (exposé).
-3. Vérifier que le token HubSpot (`pat-eu1-…`) n'a jamais été commité en entier ; sinon le révoquer.
+Actions de sécurité préalables : effectuées (détail hors dépôt).
 
 ## 12. Décisions prises par Claude (à vérifier par Déthié)
 - Nom du repo `medere-marketing-hub`.

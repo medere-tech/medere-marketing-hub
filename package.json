@@ -51,5 +51,10 @@
     "*.{json,css}": [
       "prettier --write"
     ]
+  },
+  "allowScripts": {
+    "re2": false,
+    "protobufjs": false,
+    "@firebase/util": false
   }
 }

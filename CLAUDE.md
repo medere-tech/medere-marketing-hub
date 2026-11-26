@@ -41,7 +41,7 @@ Remplace à terme `medere-marketing-board.vercel.app` (CRA + Firebase RTDB + PIN
 - **Services** : Resend (codes invités, domaine d'envoi `notifications.medere.fr`), Upstash Redis région UE (limites de débit), `zod`, `pino`.
 - **Tests** : `vitest` (unitaires), `@firebase/rules-unit-testing` (règles, émulateur), `playwright` (e2e).
 - **Qualité** : ESLint + Prettier ; Husky (pre-commit `lint-staged`, pre-push `tsc` puis `vitest run`). Les hooks n'appellent **jamais** `npm`/`npx` : binaires de `node_modules/.bin` + bloc PATH Windows (BUG-001 de `medere-prospection`).
-- **Scripts d'installation npm** : ceux de `re2`, `protobufjs` et `@firebase/util` (dépendances de `firebase-tools` / `firebase`) sont **volontairement non approuvés** (`allowScripts`) ; l'émulateur et les tests fonctionnent sans eux.
+- **Scripts d'installation npm** : ceux de `re2`, `protobufjs` et `@firebase/util` (dépendances de `firebase-tools` / `firebase`) sont **refusés explicitement** (`allowScripts` à `false` dans `package.json`, via `npm install-scripts deny`) ; l'émulateur et les tests fonctionnent sans eux.
 - **Commits** : conventionnels, en français (`feat:`, `fix:`, `chore:`, `docs:`…), **exécutés par Déthié uniquement** (§5, règle 6).
 
 Scripts : `dev`, `build`, `start`, `lint`, `typecheck`, `test`, `test:rules`, `test:emulator`, `test:e2e`, `test:coverage`. `test:rules` et `test:emulator` utilisent l'émulateur Firestore de ce projet sur le port **8181** (`firebase.json`), projet `demo-medere-marketing-hub` uniquement.

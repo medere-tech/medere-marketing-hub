@@ -148,13 +148,40 @@ export async function revokeSession(tokenHash: string): Promise<void> {
   await sessions().doc(tokenHash).delete();
 }
 
-/** Révoque toutes les sessions d'un sujet ; rend leur nombre. Clé mal formée → 0. */
+/** Taille des lots de `revokeAllForSubject` (requête bornée). */
+const REVOKE_BATCH_SIZE = 500;
+
+/**
+ * Révoque toutes les sessions d'un sujet, par lots de 500 ; rend leur nombre.
+ * Clé mal formée → 0. Une suppression en échec → erreur générique
+ * « révocation incomplète », levée dès le lot concerné (sinon la même session
+ * reviendrait au lot suivant, sans fin).
+ */
 export async function revokeAllForSubject(subjectKey: string): Promise<number> {
   if (!HEX_DIGEST_PATTERN.test(subjectKey)) return 0;
-  const snapshot = await sessions().where("subjectKey", "==", subjectKey).get();
+  const query = sessions().where("subjectKey", "==", subjectKey).limit(REVOKE_BATCH_SIZE);
   const writer = getDb().bulkWriter();
-  const deletions = snapshot.docs.map((doc) => writer.delete(doc.ref));
-  await writer.close();
-  await Promise.all(deletions);
-  return snapshot.size;
+  let revoked = 0;
+  try {
+    for (;;) {
+      const snapshot = await query.get();
+      if (snapshot.empty) return revoked;
+      let failed = false;
+      // Chaque suppression reçoit son gestionnaire immédiatement : aucun rejet non géré.
+      const settled = snapshot.docs.map((doc) =>
+        writer.delete(doc.ref).then(
+          () => undefined,
+          () => {
+            failed = true;
+          },
+        ),
+      );
+      await writer.flush();
+      await Promise.all(settled);
+      if (failed) throw new Error("révocation incomplète");
+      revoked += snapshot.size;
+    }
+  } finally {
+    await writer.close();
+  }
 }

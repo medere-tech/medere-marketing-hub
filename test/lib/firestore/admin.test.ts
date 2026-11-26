@@ -82,4 +82,15 @@ describe("getDb", () => {
     expect(mocks.getEnv).not.toHaveBeenCalled();
     expect(mocks.getFirestore).toHaveBeenCalledWith(existing);
   });
+
+  it("ne réutilise jamais une application nommée : initialise l'application par défaut", async () => {
+    mocks.getApps.mockReturnValue([{ name: "autre" }]);
+    const getDb = await freshGetDb();
+
+    getDb();
+
+    expect(mocks.getEnv).toHaveBeenCalledTimes(1);
+    expect(mocks.initializeApp).toHaveBeenCalledTimes(1);
+    expect(mocks.getFirestore).toHaveBeenCalledWith({ name: "[DEFAULT]" });
+  });
 });
