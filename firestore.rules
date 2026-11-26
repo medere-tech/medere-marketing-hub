@@ -1,0 +1,11 @@
+rules_version = '2';
+
+// Tout refusé côté client : Firestore n'est accessible que par l'Admin SDK,
+// côté serveur (l'Admin SDK ignore ces règles).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
