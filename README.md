@@ -8,11 +8,11 @@ Vue d'ensemble des actions marketing de Médéré et de leur part dans le CA, al
 npm run dev        # serveur de développement (http://localhost:3000)
 npm run build      # build de production
 npm test           # tests unitaires (vitest)
-npm run typecheck  # vérification TypeScript (tsc --noEmit)
+npm run typecheck  # vérification TypeScript (next typegen && tsc --noEmit)
 npm run lint       # ESLint
 ```
 
 ## Documentation
 
 - `CLAUDE.md` : contexte du projet, stack, règles de sécurité et méthode de travail.
-- `docs/` : design, constats de reconnaissance (S0) et spécifications des sprints.
+- `docs/` : design et spécifications des sprints ; constats S0 conservés hors dépôt (projet Claude privé).

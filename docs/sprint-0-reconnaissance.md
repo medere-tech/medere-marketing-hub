@@ -4,7 +4,7 @@
 
 **Goal :** lever, par des appels réels **en lecture seule**, toutes les inconnues `[S0]` du design avant d'écrire une ligne de code produit.
 
-**Architecture :** aucune. S0 ne construit rien : ni repo applicatif, ni dépendance, ni logique métier. Les seuls livrables sont des faits écrits dans `docs/recon-findings.md`.
+**Architecture :** aucune. S0 ne construit rien : ni repo applicatif, ni dépendance, ni logique métier. Les seuls livrables sont des faits écrits dans les constats S0 conservés hors dépôt (projet Claude privé).
 
 **Outils :** connecteurs HubSpot et Airtable de la session Claude (lecture seule) ; GA4 via la console Google (Déthié) ou le connecteur Supermetrics s'il expose la propriété.
 
@@ -37,7 +37,7 @@
       `git log -p --all | Select-String -Pattern "pat-eu1-[a-f0-9-]{20,}"` (PowerShell, dans chaque repo). Résultat attendu : aucune ligne. Sinon : révoquer le token dans HubSpot.
 - [ ] Créer le repo **privé** `medere-tech/medere-marketing-hub` (vide) et y déposer `docs/design.md` et ce fichier.
 
-**Sortie :** case cochée pour chaque point, notée en tête de `recon-findings.md`.
+**Sortie :** case cochée pour chaque point, notée en tête des constats S0 conservés hors dépôt (projet Claude privé).
 
 ## Tâche 1 — HubSpot : source des inbounds et RPPS
 
@@ -93,10 +93,10 @@ Calcul fait localement sur les données lues aux tâches 1 et 2, jamais affiché
 
 - [ ] Noter les limites d'API applicables : HubSpot (Private App, appels/10 s et /jour), Airtable (5 req/s par base), GA4 Data API (jetons par propriété).
 - [ ] Estimer le volume d'une sync complète et d'une sync nocturne incrémentale → confirmer ou ajuster la fréquence du design.
-- [ ] Rédiger la **synthèse** en tête de `recon-findings.md` : réponses aux inconnues, scénario retenu, écarts avec le design, modifications proposées au design (s'il y en a).
+- [ ] Rédiger la **synthèse** en tête des constats S0 conservés hors dépôt (projet Claude privé) : réponses aux inconnues, scénario retenu, écarts avec le design, modifications proposées au design (s'il y en a).
 - [ ] Mettre à jour `docs/design.md` avec les faits établis (remplacer chaque `[S0]` par la réponse).
 
-**Sortie :** `docs/recon-findings.md` complet ; Déthié le relit, le valide et commite :
+**Sortie :** constats S0 conservés hors dépôt (projet Claude privé), complets ; Déthié les relit, les valide et commite la mise à jour du design :
 `docs: S0 reconnaissance — findings et mise à jour du design`
 
 ---

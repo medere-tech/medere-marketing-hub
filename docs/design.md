@@ -1,6 +1,6 @@
 # Design — Médéré Marketing Hub (refonte du Marketing Board)
 
-> Statut : **validé par Déthié** — 25 novembre 2026 · mis à jour après S0 (voir `docs/recon-findings.md`)
+> Statut : **validé par Déthié** — 25 novembre 2026 · mis à jour après S0 — voir constats S0 conservés hors dépôt (projet Claude privé)
 > Remplace à terme `medere-marketing-board.vercel.app` (CRA + Firebase RTDB + PIN).
 > Méthode : identique à `medere-prospection` et `medere-dendreo-dashboard` (CLAUDE.md maître, sprints, S0 de reconnaissance, zéro supposition).
 
@@ -164,7 +164,7 @@ Les rôles de l'équipe sont attribués par une **liste blanche** gérée par l'
 
 | Sprint | Livrable | Sortie |
 |---|---|---|
-| **S0 — Reconnaissance** | Appels réels en lecture seule : propriétés source HubSpot (deal/contact), structure des inbounds, e-mails marketing (HubSpot ou Brevo), schéma Airtable (champs inscription/désinscription/CA/e-mail), propriété GA4 et canaux, **taux de rapprochement mesuré**, quotas. **On ne construit rien.** | `docs/recon-findings.md` |
+| **S0 — Reconnaissance** | Appels réels en lecture seule : propriétés source HubSpot (deal/contact), structure des inbounds, e-mails marketing (HubSpot ou Brevo), schéma Airtable (champs inscription/désinscription/CA/e-mail), propriété GA4 et canaux, **taux de rapprochement mesuré**, quotas. **On ne construit rien.** | Constats S0 conservés hors dépôt (projet Claude privé) |
 | S1 — Socle sécurisé | Repo privé, CLAUDE.md, env Zod, Husky, auth Google + OTP Resend, sessions, rôles, gestion des invités, audit log, en-têtes | Connexion fonctionnelle, tests 100 % sur `lib/security` |
 | S2 — Synchronisations | Jobs GA4 / HubSpot / Airtable, journal de run, idempotence | Miroir à jour chaque nuit |
 | S3 — Rapprochement & attribution | Liens inbound → inscription, canaux, agrégats mensuels | Chiffres vérifiés contre le Google Sheet de référence |

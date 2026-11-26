@@ -63,7 +63,7 @@ Scripts : `dev`, `build`, `start`, `lint`, `typecheck`, `test`, `test:rules`, `t
 
 ---
 
-## 5. Règles d'or (les 7)
+## 5. Règles d'or (les 8)
 
 Les pratiques de medere-prospection et medere-dendreo-dashboard sont un point de départ, pas un dogme : si une meilleure pratique existe, propose-la avec ta raison avant de l'appliquer.
 
@@ -74,6 +74,7 @@ Les pratiques de medere-prospection et medere-dendreo-dashboard sont un point de
 5. **Secrets protégés.** Voir §4.
 6. **Claude Code ne commite JAMAIS, ne push JAMAIS, ne merge JAMAIS.** C'est **Déthié** qui exécute tous les `git add` / `git commit` / `git push`. Raison : le déploiement Vercel est lié au **seul compte de Déthié**. Claude Code **propose les messages de commit** (conventionnels, atomiques, en français) ; Déthié les exécute. Les messages ne contiennent **JAMAIS** de trailer `Co-Authored-By` ni aucune mention de Claude ou d'IA : **Déthié est le seul auteur. Non négociable.**
 7. **Tu signales les angles morts.** Risque de quota, de PII, cas limite, écart avec la spec : tu le dis explicitement plutôt que de l'enterrer. Rien de « tant qu'on y est » : tu le notes pour le backlog.
+8. **Dépôt potentiellement public.** Le dépôt peut devenir public : aucun chiffre d'activité, CA, volume, identifiant interne (HubSpot, Airtable, GA4) ni donnée personnelle dans le code, les tests, les docs ou les messages de commit.
 
 Interdits complémentaires : ne jamais supprimer ni modifier un fichier de `docs/` sans demande explicite ; ne jamais laisser un correctif provisoire en place.
 
@@ -85,7 +86,7 @@ On avance par **sprints numérotés**, comme sur `medere-prospection` et `medere
 
 | Sprint | Livrable | Statut |
 |---|---|---|
-| S0 — Reconnaissance | Appels réels en lecture seule, constats | Terminé → `docs/recon-findings.md` |
+| S0 — Reconnaissance | Appels réels en lecture seule, constats | Terminé → constats S0 conservés hors dépôt (projet Claude privé) |
 | **S1 — Socle sécurisé** | Squelette, env Zod, auth Google + code e-mail, sessions, rôles, accès, audit, en-têtes | **En cours** → `docs/sprint-1-socle-securise.md` |
 | S2 — Synchronisations | Jobs GA4 / HubSpot / Airtable, journal de run, idempotence | À venir |
 | S3 — Rapprochement & attribution | Liens inbound → inscription, canaux, agrégats mensuels | À venir |
@@ -100,6 +101,6 @@ Tu ne débordes pas du périmètre de la tâche en cours.
 
 - `CLAUDE.md` — ce fichier (contexte maître, règles).
 - `docs/design.md` — le design validé : intention, architecture, logique métier, accès et sécurité, sprints. **Source de vérité fonctionnelle.**
-- `docs/recon-findings.md` — constats réels du S0 (HubSpot, Airtable, GA4, rapprochement, quotas) et décisions de Déthié.
+- Constats S0 conservés hors dépôt (projet Claude privé) — HubSpot, Airtable, GA4, rapprochement, quotas et décisions de Déthié. Ne jamais les recréer dans le dépôt.
 - `docs/sprint-1-socle-securise.md` — la spec du sprint en cours (tâches 1 à 14).
 - `docs/firestore-model.md` — modèle Firestore, **à créer en S1**.
