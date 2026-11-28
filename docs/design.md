@@ -76,6 +76,7 @@ Principes :
 - **Syncs idempotentes** (upsert par identifiant source), avec reprise incrémentale (curseur de dernière modification) et re-sync complet possible.
 - Fréquence (établie en S0) : **deals HubSpot inbound toutes les heures** (pour figer leur source), Airtable, GA4 et e-mails **chaque nuit**, + bouton « Resynchroniser » (admin), protégé et limité.
 - Hébergement (décision de Déthié) : le projet reste sur **Vercel Hobby**, où les crons sont limités à une exécution par jour. La synchronisation **horaire** des deals HubSpot est donc déclenchée par un **workflow GitHub Actions planifié** qui appelle une route protégée de l'app (secret partagé, comparaison en temps constant). Elle reprend toujours depuis le **dernier curseur réussi**, ce qui la rend insensible aux retards ou aux exécutions perdues de GitHub. Les synchronisations quotidiennes (Airtable, GA4, e-mails) restent en **cron Vercel**.
+- La synchronisation horaire GitHub Actions appelle aussi **`keepAliveStore`** (commande légère vers Upstash) : la base Upstash gratuite est archivée après au moins 30 jours d'inactivité (FAQ Upstash), et comme les limites du parcours invité refusent en cas de panne, une période sans connexion bloquerait sinon tous les invités.
 - Chaque sync écrit un **journal de run** (début, fin, nombre de lignes, erreurs sans PII). L'UI affiche « Données à jour au … » et une alerte si la dernière sync a échoué.
 - Fonctions Vercel en région cdg1 (Paris), fixée dans vercel.json.
 - Firestore en région europe-west9 (Paris).
@@ -133,7 +134,7 @@ Les rôles de l'équipe sont attribués par une **liste blanche** gérée par l'
 - **Équipe Médéré** : « Se connecter avec Google » (Firebase Auth côté client **uniquement pour prouver l'identité**). Le serveur vérifie le jeton Google, exige le domaine Médéré et la présence dans la liste blanche, puis crée **notre** session.
 - **Invités Novétude** : saisie de l'e-mail (domaine Novétude exigé) → code à 6 chiffres envoyé via **Resend** → saisie du code → session créée.
   - Code : aléatoire cryptographique, **valable 10 min, usage unique**, stocké **haché** (jamais en clair), **5 essais max**.
-  - Limites de demande de code par e-mail et par IP (Upstash Redis, comme Prospection).
+  - Limites (Upstash Redis, comme Prospection) : demande de code 3 / 15 min et **10 / 24 h par adresse**, 10 / h par IP ; vérification 20 / h par IP et **10 essais / 24 h par adresse** ; connexion Google 30 / h par IP. Les plafonds quotidiens bornent la force brute d'un code à **environ 10 essais par jour et par adresse au maximum**, quel que soit le nombre d'IP de l'attaquant (sans eux : 288 codes × 5 essais = 1 440 essais par jour). Fenêtre glissante ; clés hachées par HMAC (`PII_PEPPER`), jamais d'e-mail ni d'IP en clair ; IP lue dans `x-real-ip` (IPv6 par /64). Si Upstash est injoignable (délai de 2 s, sans nouvelle tentative) : **refus** pour les limites du parcours invité, **passage** pour la connexion Google ; chaque panne est journalisée (`ratelimit.degraded`).
   - Réponse identique que l'e-mail existe ou non (pas d'énumération).
   - L'admin peut **ajouter, voir et couper** un invité à tout moment.
 - **Sessions** (pourquoi pas les sessions Firebase : elles plafonnent à 14 jours, or on veut 3 mois pour les invités) :

@@ -141,7 +141,7 @@
 **Fichiers :** `src/lib/audit/log.ts`, `test/lib/audit/log.emulator.test.ts` (émulateur, fabrique `emulator-db`, comme la Tâche 6), `vitest.config.emulator.mts` (`log.ts` couvert à 100 %), `vitest.config.mts` (`log.ts` exclu de la couverture unitaire ; seuil 100 % sur `src/lib/audit`).
 
 **Interfaces (produit) :**
-- `AUDIT_EVENTS` (tableau constant) : `"login.google.success" | "login.google.refused" | "otp.requested" | "otp.verify.success" | "otp.verify.failed" | "otp.locked" | "logout" | "member.upserted" | "member.removed" | "guest.added" | "guest.revoked" | "session.revoked"` ; `type AuditEvent = (typeof AUDIT_EVENTS)[number]`. Un événement hors liste, à l'exécution → erreur, rien d'écrit.
+- `AUDIT_EVENTS` (tableau constant) : `"login.google.success" | "login.google.refused" | "otp.requested" | "otp.verify.success" | "otp.verify.failed" | "otp.locked" | "logout" | "member.upserted" | "member.removed" | "guest.added" | "guest.revoked" | "session.revoked" | "ratelimit.degraded"` (ce dernier ajouté en T8 ; payload : `{ limit }` seulement) ; `type AuditEvent = (typeof AUDIT_EVENTS)[number]`. Un événement hors liste, à l'exécution → erreur, rien d'écrit.
 - `appendAuditLog(event: AuditEvent, payload: AuditPayload, now: Date): Promise<void>` avec `AuditPayload = Record<string, string | number | boolean>`. **Ajout seul** : chaque appel crée un nouveau document `audit_log/{id automatique}` = `{ event, payload, occurredAt }` (`occurredAt` = Timestamp de `now`) par `doc().create()`, jamais de `set` / `update` ; aucune fonction de modification ni de suppression. Les erreurs Firestore sont propagées (l'appelant décide).
 - `assertAuditPayload(payload: unknown): AuditPayload` — garde anti-PII, appliquée **avant toute écriture** aux **noms de clés et aux valeurs**. Elle renvoie une **copie faite uniquement des entrées contrôlées** (une seule lecture par `Object.entries`) ; `appendAuditLog` écrit cette copie et rien d'autre (un accesseur ou un `Proxy` ne peut pas glisser une autre valeur après le contrôle) :
   - payload : objet simple, 20 clés au plus, **aucune clé `Symbol`** ;
@@ -156,15 +156,24 @@
 
 ## Tâche 8 — Limites de débit
 
-**Fichiers :** `src/lib/security/rate-limit.ts`, `test/lib/security/rate-limit.test.ts`.
+**Fichiers :** `src/lib/security/rate-limit.ts`, `src/lib/security/rate-limit-upstash.ts`, `test/lib/security/rate-limit.test.ts`, `test/lib/security/rate-limit-upstash.test.ts`, `package.json` et `package-lock.json` (`@upstash/redis` **1.41.0**, version exacte, sans script d'installation), `src/lib/audit/log.ts` et `test/lib/audit/log.emulator.test.ts` (événement `ratelimit.degraded`).
 
 **Interfaces (produit) :**
 - `type LimitName = "otpRequestEmail" | "otpRequestIp" | "otpVerifyIp" | "googleLoginIp"`
-- `LIMITS` : `otpRequestEmail` 3 / 15 min ; `otpRequestIp` 10 / h ; `otpVerifyIp` 20 / h ; `googleLoginIp` 30 / h.
-- `checkLimit(name: LimitName, key: string, store?: LimitStore): Promise<{ allowed: boolean; retryAfterS: number }>` — clé passée hachée ; `LimitStore` injectable (mémoire en test, Upstash en production).
-- `clientIp(headers: Headers): string` — premier élément de `x-forwarded-for` (posé par Vercel), sinon `"unknown"`.
+- `LIMITS: Record<LimitName, { max; windowMs; onStoreError: "deny" | "allow" }>` : `otpRequestEmail` 3 / 15 min ; `otpRequestIp` 10 / h ; `otpVerifyIp` 20 / h ; `googleLoginIp` 30 / h ; **`otpRequestEmailDaily` 10 / 24 h** et **`otpVerifyEmailDaily` 10 / 24 h** (essais de vérification), par adresse normalisée, refus en panne. Sans plafond quotidien, 3 / 15 min donnaient 288 codes × 5 essais = 1 440 essais par jour sur une adresse ; avec, la force brute est bornée à environ 10 essais par jour et par adresse.
+- Si le compteur de la fenêtre courante dépasse déjà `max` après l'INCR, `checkLimit` refuse **sans lire** la fenêtre précédente (une requête Upstash de moins par demande d'attaque).
+- **Comportement si Upstash est injoignable, en erreur ou hors délai** : `otpRequestEmail`, `otpRequestIp`, `otpVerifyIp` → **refus** (`deny` : les limites de demande sont le vrai rempart contre la force brute des codes, chaque code donnant 5 essais) ; `googleLoginIp` → **passage** (`allow` : la connexion Google est déjà protégée par l'ID token, `email_verified`, le domaine et la liste blanche). Dans les deux cas, `degraded: true`.
+- `checkLimit(name: LimitName, identifier: string, now: Date, deps: { store: LimitStore; pepper: string }): Promise<{ allowed: boolean; retryAfterS: number; degraded?: true }>` :
+  - c'est `checkLimit` qui hache : clé du store `` `${name}:${hmacHex(PII_PEPPER, `ratelimit:${name}:${identifiant}`)}:${fenêtre}` `` — jamais d'e-mail ni d'IP en clair, jamais de SHA-256 simple ; le préfixe sépare les domaines (la clé d'une adresse diffère de son `subjectKey` et d'une limite à l'autre) ;
+  - `otpRequestEmail` : adresse normalisée par `normalizeEmail` ; adresse invalide → limite par e-mail non appliquée (la limite par IP s'applique) ;
+  - **fenêtre glissante** (fenêtre courante + précédente pondérée par le temps qui lui reste, calcul en entiers) ; la demande courante est comptée même refusée ; `retryAfterS` = secondes jusqu'à la fin de la fenêtre courante (indicatif) ; panne du store → `retryAfterS` 60 si refus ;
+  - `now` injecté.
+- `LimitStore = { incr(key, ttlMs): Promise<number>; get(key): Promise<number>; ping(): Promise<void> }` — mémoire en test, Upstash en production. `incr` : **INCR et PEXPIRE dans une même transaction** (MULTI / EXEC), TTL = **2 × la fenêtre**, aucune clé sans expiration.
+- `src/lib/security/rate-limit-upstash.ts` : `createUpstashStore({ url, token })` (variables `UPSTASH_REDIS_REST_URL` / `_TOKEN`, passées par l'appelant) ; client `@upstash/redis` sans nouvelle tentative (`retry: { retries: 0 }` ; `retry: false` en ferait deux), délai de **2 s** par requête (`signal` passé en **fonction**, sinon un délai dépassé rendrait une fausse réponse `null`), sans télémétrie ; réponse inattendue → erreur.
+- `keepAliveStore(deps: { store }): Promise<void>` — commande légère (`PING`) pour qu'Upstash n'archive pas la base gratuite après une période d'inactivité ; erreurs propagées. **Appelée par la synchronisation horaire GitHub Actions (S2).**
+- `clientIp(headers: Headers): string` — en-tête **`x-real-ip`** (celui que lit le helper officiel `ipAddress()` de `@vercel/functions`, vérifié dans son code source 3.12.0) ; `x-forwarded-for` n'est jamais lu ; valeur validée par `net.isIP` ; absente (local, hors Vercel) ou invalide → `"unknown"` ; IPv6 → préfixe **/64** ; IPv4 mappée en IPv6 → IPv4.
 
-- [ ] Tests (store mémoire) : 3 demandes autorisées, la 4e refusée avec `retryAfterS > 0` ; clés différentes indépendantes.
+- [ ] Tests (store mémoire, faux client Upstash, jamais Upstash) : 3 demandes autorisées, la 4e refusée avec `retryAfterS > 0` ; clés différentes indépendantes ; fenêtre glissante à la bascule ; clés du store au format `nom:HMAC:fenêtre` sans identifiant en clair, TTL = 2 × fenêtre ; séparation par limite et par poivre ; e-mail normalisé ; panne du store selon chaque limite ; `keepAliveStore` ; `clientIp` (absent, invalide, liste, IPv6 /64, IPv4 mappée, zone) ; INCR + PEXPIRE dans une seule transaction ; options du client (aucune nouvelle tentative, 2 s, signal en fonction).
 - [ ] Implémenter.
 - [ ] Commit proposé : `feat(security): limites de débit sur la connexion`
 
@@ -176,11 +185,16 @@
 - Consomme : T3, T4, T5, T6, T7, T8.
 - Tout `subjectKey` (documents `guests` et `otp`, session invité) est calculé **uniquement** par `subjectKeyFor(rawEmail, PII_PEPPER)` (T3).
 - Tout appel à `appendAuditLog` ne reçoit que des empreintes (`subjectKeyFor` / `hashPii`) ou des valeurs non personnelles ; la garde anti-PII est un filet, pas la protection principale.
+- Tout résultat `checkLimit` avec `degraded: true` (`otpRequestIp`, `otpRequestEmail`, `otpRequestEmailDaily`, `otpVerifyIp`, `otpVerifyEmailDaily`) est journalisé : `appendAuditLog("ratelimit.degraded", { limit: <nom de la limite> }, now)`, sans autre donnée.
 - Produit :
   - Document `guests/{hashPii(email)}` : `{ email: string; status: "active" | "revoked"; addedBy: string; addedAt: Date }`. Avec `members`, c'est la seule collection où un e-mail est stocké en clair, parce que l'admin en a besoin ; il n'est affiché que sur la page admin.
   - Envoi Resend avec un délai maximal de 10 s (AbortController) ; un échec d'envoi est loggé (clé rédigée) sans changer la réponse au client.
   - Document `otp/{hashPii(email)}` : `{ codeHash: string; expiresAt: Date; attempts: number }` avec `codeHash = hmacHex(PII_PEPPER, email + ":" + code)`.
   - `requestOtp(rawEmail: string, ip: string, now: Date, deps): Promise<void>` — **même résultat dans tous les cas** ; n'envoie que si l'e-mail est un invité `@novetude.com` **actif** et que les limites le permettent ; un nouveau code remplace l'ancien.
+  - **Ordre des contrôles de `request`** : `otpRequestIp`, puis `otpRequestEmail`, puis `otpRequestEmailDaily`, avec **court-circuit dès le premier refus** (une limite refusée n'appelle pas les suivantes).
+  - **Temps de réponse indépendant de l'existence de l'invité** : avant la réponse HTTP, seules les limites sont contrôlées (travail identique pour toute adresse) ; la recherche de l'invité, la création du code et l'envoi Resend sont faits **après la réponse**, avec `after()` de `next/server` (Next 16.4.6 : `node_modules/next/server.d.ts:21`, signature `after<T>(task: AfterTask<T>): void` dans `node_modules/next/dist/server/after/after.d.ts` ; doc livrée `node_modules/next/dist/docs/01-app/03-api-reference/04-functions/after.md` : stable depuis 15.1.0, utilisable dans les Route Handlers, exécuté dans la limite du `maxDuration` de la route).
+  - **`maxDuration`** de la route `request` : `export const maxDuration = 30` (secondes). Pire cas : 3 limites × 2 requêtes Upstash × 2 s = 12 s avant la réponse, puis Firestore et Resend (10 s) dans `after`. Que le plan Vercel Hobby accepte cette valeur reste à vérifier en T9.
+  - `verifyOtp` contrôle **`otpVerifyIp` puis `otpVerifyEmailDaily`** (court-circuit) **avant toute lecture du code** ; un refus → `{ ok: false }`, sans lecture ni écriture Firestore.
   - `verifyOtp(rawEmail: string, code: string, ip: string, now: Date): Promise<{ ok: true; token: string; expiresAt: Date } | { ok: false }>` — dans une **transaction** : code absent, expiré ou invité coupé → échec ; mauvais code → `attempts + 1`, au 5e échec suppression du code + `otp.locked` ; bon code → suppression du code + session invité 90 jours.
   - Réponse HTTP de `request` : toujours `200 { message: "Si cette adresse est autorisée, un code vient d'être envoyé." }` (ou `429` si limite IP).
   - E-mail (Resend, texte brut) — objet : `Votre code de connexion — Médéré Marketing Hub` ; corps : `Votre code : <code>. Il est valable 10 minutes et ne peut servir qu'une fois. Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.`
@@ -196,9 +210,11 @@
 **Interfaces :**
 - Tout `subjectKey` (document `members`, session équipe) est calculé **uniquement** par `subjectKeyFor(rawEmail, PII_PEPPER)` (T3).
 - Tout appel à `appendAuditLog` ne reçoit que des empreintes (`subjectKeyFor` / `hashPii`) ou des valeurs non personnelles ; la garde anti-PII est un filet, pas la protection principale.
+- Tout résultat `checkLimit("googleLoginIp", …)` avec `degraded: true` est journalisé : `appendAuditLog("ratelimit.degraded", { limit: "googleLoginIp" }, now)`, sans autre donnée.
 - Produit :
   - Document `members/{hashPii(email)}` : `{ email: string; role: Exclude<Role, "guest">; active: boolean; updatedBy: string; updatedAt: Date }`.
   - `verifyTeamLogin(idToken: string, deps: { verifyIdToken(t: string): Promise<{ email?: string; email_verified?: boolean }> }): Promise<{ ok: true; subjectKey: string } | { ok: false; reason: "invalid_token" | "unverified" | "domain" | "not_member" | "inactive" }>` — le membre doit être présent et actif dans `members` (rôle vérifié), mais **le rôle n'est pas recopié dans la session** : il est relu à chaque requête (T6, T11).
+  - `checkLimit("googleLoginIp", clientIp(headers), now, …)` est appelé **avant** `verifyIdToken` (un jeton invalide consomme donc la limite ; condition nécessaire à la recette de l'en-tête forgé en T14).
   - Route `POST /api/auth/google` : corps `{ idToken }` (Zod) → session équipe 30 jours, cookie ; réponse d'échec générique `403 { message: "Accès refusé." }`, raison détaillée seulement dans l'audit.
   - `src/lib/firebase/client.ts` : `signInWithGoogle(): Promise<string>` (popup, renvoie l'ID token) puis **`signOut` Firebase immédiat** après l'échange.
 
@@ -216,6 +232,7 @@
 - `requireSession` / `requireApiSession` **attrapent toute erreur Firestore** (lecture de la session, de `members` / `guests`, suppression, mise à jour) et répondent comme « pas de session » (redirection ou `401`), **jamais 500** ; l'erreur est loggée côté serveur, sans PII et jetons rédigés.
 - Prolongation d'une session équipe : le cookie est **reposé** (`Max-Age` à jour, `sessionCookieAttributes`) dans un **Route Handler ou une Server Action**, jamais dans un Server Component (qui ne peut pas poser de cookie).
 - `assertSameOrigin(request: Request): Response | null` — sur **toute** méthode autre que GET : en-tête `Origin` ≠ `APP_ORIGIN` → `403`.
+- Signalement des IP « unknown » : quand `VERCEL_ENV` est défini, toute requête dont `clientIp` vaut `"unknown"` est signalée (mécanisme à choisir en T11), **sans jamais la valeur d'un en-tête** — sur Vercel, cela indique un en-tête absent ou inattendu.
 - `POST /api/auth/logout` : révoque la session courante, efface le cookie, audit `logout`.
 - `/connexion` : bouton « Se connecter avec Google » et formulaire « Invité Novétude » (e-mail → code). Libellés en français, sans emoji, accessibles au clavier.
 - `(app)/page.tsx` : « Connecté en tant que <e-mail> — rôle <rôle> » + bouton Déconnexion.
@@ -260,9 +277,10 @@
   - [ ] ajout d'un invité `@novetude.com` de test → code reçu depuis `notifications.medere.fr`, connexion OK ;
   - [ ] invité coupé → déconnecté au rafraîchissement suivant ;
   - [ ] `https://kpi-marketing.medere.fr/robots.txt` → `Disallow: /`.
+  - [ ] en-tête IP forgé : 31 tentatives de connexion Google en une heure sur la preview, chacune avec un `x-real-ip` différent forgé (curl) → la 31e est refusée (preuve que Vercel réécrit l'en-tête ; la documentation ne le garantit pas explicitement). **À faire depuis une autre connexion que celle du bureau** : la limite bloquerait sinon la connexion Google de toute l'équipe derrière la même IP pendant 1 à 2 h.
 - [ ] Commit proposé : `docs: S1 socle sécurisé — revue sécurité et recette`
 
 ---
 
 ## Hors périmètre S1 (backlog)
-Synchronisations (S2), rapprochement et agrégats (S3), écrans du dashboard et export PDF (S4), migration de l'ancien board (S5), rapport mensuel automatique, SEMrush.
+Synchronisations (S2) — dont l'appel de `keepAliveStore` (T8) par la synchronisation horaire GitHub Actions, pour qu'Upstash n'archive pas la base gratuite inactive —, rapprochement et agrégats (S3), écrans du dashboard et export PDF (S4), migration de l'ancien board (S5), rapport mensuel automatique, SEMrush.

@@ -19,6 +19,7 @@
     "prepare": "husky"
   },
   "dependencies": {
+    "@upstash/redis": "1.41.0",
     "firebase": "^13.4.0",
     "firebase-admin": "^14.5.1",
     "next": "16.4.6",

@@ -75,7 +75,7 @@ afterAll(async () => {
 });
 
 describe("AUDIT_EVENTS", () => {
-  it("liste exactement les 12 événements de la spec", () => {
+  it("liste exactement les 13 événements de la spec", () => {
     expect([...AUDIT_EVENTS].sort()).toEqual(
       [
         "login.google.success",
@@ -90,6 +90,7 @@ describe("AUDIT_EVENTS", () => {
         "guest.added",
         "guest.revoked",
         "session.revoked",
+        "ratelimit.degraded",
       ].sort(),
     );
   });
@@ -158,6 +159,16 @@ describe("appendAuditLog : écriture", () => {
     await appendAuditLog("otp.verify.failed", payload, T0);
 
     expect((await auditCollection().get()).docs[0]?.data().payload).toEqual(payload);
+  });
+
+  it("« ratelimit.degraded » avec le seul nom de la limite : accepté", async () => {
+    await appendAuditLog("ratelimit.degraded", { limit: "otpRequestEmail" }, T0);
+
+    expect((await auditCollection().get()).docs[0]?.data()).toEqual({
+      event: "ratelimit.degraded",
+      payload: { limit: "otpRequestEmail" },
+      occurredAt: Timestamp.fromDate(T0),
+    });
   });
 
   it("clé « description » acceptée (pas de comparaison par sous-chaîne)", async () => {

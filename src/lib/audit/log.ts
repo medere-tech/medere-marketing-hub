@@ -19,6 +19,7 @@ export const AUDIT_EVENTS = [
   "guest.added",
   "guest.revoked",
   "session.revoked",
+  "ratelimit.degraded",
 ] as const;
 
 export type AuditEvent = (typeof AUDIT_EVENTS)[number];
