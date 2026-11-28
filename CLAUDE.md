@@ -70,7 +70,7 @@ Les pratiques de medere-prospection et medere-dendreo-dashboard sont un point de
 1. **Zéro supposition.** Un fait inconnu (champ, endpoint, valeur, comportement d'une API) se **VÉRIFIE** par un appel réel en lecture seule, ou se **DEMANDE**. Si un point de la tâche est ambigu ou si une commande échoue, tu t'arrêtes et tu poses la question.
 2. **Lecture seule sur les sources.** Voir §4.
 3. **Petits pas validés.** Une tâche du sprint à la fois = un livrable cadré + ses tests (test qui échoue → code minimal → test qui passe). Tu t'arrêtes à la fin de la tâche demandée.
-4. **Tests pour toute logique.** Couverture **100 % sur `src/lib/security/` et `src/lib/auth/`**, 80 %+ sur le reste de `src/lib/`. Rapprochement et attribution en fonctions pures, couvertes à 100 %.
+4. **Tests pour toute logique.** Couverture **100 % sur `src/lib/security/`, `src/lib/auth/` et `src/lib/audit/`**, 80 %+ sur le reste de `src/lib/`. Rapprochement et attribution en fonctions pures, couvertes à 100 %.
 5. **Secrets protégés.** Voir §4.
 6. **Claude Code ne commite JAMAIS, ne push JAMAIS, ne merge JAMAIS.** C'est **Déthié** qui exécute tous les `git add` / `git commit` / `git push`. Raison : le déploiement Vercel est lié au **seul compte de Déthié**. Claude Code **propose les messages de commit** (conventionnels, atomiques, en français) ; Déthié les exécute. Les messages ne contiennent **JAMAIS** de trailer `Co-Authored-By` ni aucune mention de Claude ou d'IA : **Déthié est le seul auteur. Non négociable.**
 7. **Tu signales les angles morts.** Risque de quota, de PII, cas limite, écart avec la spec : tu le dis explicitement plutôt que de l'enterrer. Rien de « tant qu'on y est » : tu le notes pour le backlog.

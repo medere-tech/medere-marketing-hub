@@ -9,7 +9,7 @@ const rootDir = path.dirname(fileURLToPath(import.meta.url));
  * Fichiers couverts uniquement par les tests sur émulateur (`npm run test:emulator`,
  * seuil 100 % dans vitest.config.emulator.mts) : exclus de la couverture unitaire.
  */
-const EMULATOR_COVERED = ["src/lib/auth/session.ts"];
+const EMULATOR_COVERED = ["src/lib/auth/session.ts", "src/lib/audit/log.ts"];
 
 /**
  * Configuration Vitest par défaut : tests unitaires sans émulateur.
@@ -63,6 +63,12 @@ export default defineConfig({
           statements: 100,
         },
         "src/lib/auth/**/*.ts": {
+          lines: 100,
+          functions: 100,
+          branches: 100,
+          statements: 100,
+        },
+        "src/lib/audit/**/*.ts": {
           lines: 100,
           functions: 100,
           branches: 100,

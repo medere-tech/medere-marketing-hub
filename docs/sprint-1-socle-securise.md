@@ -138,14 +138,19 @@
 
 ## Tâche 7 — Journal d'audit sans PII
 
-**Fichiers :** `src/lib/audit/log.ts`, `test/lib/audit/log.test.ts`.
+**Fichiers :** `src/lib/audit/log.ts`, `test/lib/audit/log.emulator.test.ts` (émulateur, fabrique `emulator-db`, comme la Tâche 6), `vitest.config.emulator.mts` (`log.ts` couvert à 100 %), `vitest.config.mts` (`log.ts` exclu de la couverture unitaire ; seuil 100 % sur `src/lib/audit`).
 
 **Interfaces (produit) :**
-- `type AuditEvent = "login.google.success" | "login.google.refused" | "otp.requested" | "otp.verify.success" | "otp.verify.failed" | "otp.locked" | "logout" | "member.upserted" | "member.removed" | "guest.added" | "guest.revoked" | "session.revoked"`
-- `appendAuditLog(event: AuditEvent, payload: Record<string, string | number | boolean>, now: Date): Promise<void>`
-- `class AuditPiiError extends Error` — levée si une valeur contient `@`, ou une suite de 10 chiffres ou plus (téléphone, RPPS).
+- `AUDIT_EVENTS` (tableau constant) : `"login.google.success" | "login.google.refused" | "otp.requested" | "otp.verify.success" | "otp.verify.failed" | "otp.locked" | "logout" | "member.upserted" | "member.removed" | "guest.added" | "guest.revoked" | "session.revoked"` ; `type AuditEvent = (typeof AUDIT_EVENTS)[number]`. Un événement hors liste, à l'exécution → erreur, rien d'écrit.
+- `appendAuditLog(event: AuditEvent, payload: AuditPayload, now: Date): Promise<void>` avec `AuditPayload = Record<string, string | number | boolean>`. **Ajout seul** : chaque appel crée un nouveau document `audit_log/{id automatique}` = `{ event, payload, occurredAt }` (`occurredAt` = Timestamp de `now`) par `doc().create()`, jamais de `set` / `update` ; aucune fonction de modification ni de suppression. Les erreurs Firestore sont propagées (l'appelant décide).
+- `assertAuditPayload(payload: unknown): AuditPayload` — garde anti-PII, appliquée **avant toute écriture** aux **noms de clés et aux valeurs**. Elle renvoie une **copie faite uniquement des entrées contrôlées** (une seule lecture par `Object.entries`) ; `appendAuditLog` écrit cette copie et rien d'autre (un accesseur ou un `Proxy` ne peut pas glisser une autre valeur après le contrôle) :
+  - payload : objet simple, 20 clés au plus, **aucune clé `Symbol`** ;
+  - texte (clé ou valeur) normalisé **NFKC** puis refusé s'il contient `@`, ou 10 chiffres décimaux consécutifs ou plus, avant ou après retrait des espaces, points, tirets, parenthèses et `+` (`06 12 34 56 78`) ; une valeur qui est **exactement** une empreinte `^[0-9a-f]{64}$` échappe à la règle des chiffres (pas à celle du `@`) ;
+  - clé : `^[a-zA-Z][a-zA-Z0-9_]{0,39}$` ; noms interdits, comparés **en entier** et sans casse : `email`, `mail`, `phone`, `tel`, `telephone`, `rpps`, `token`, `password`, `secret`, `ip` (`description`, `ipHash`, `emailHash` passent) ;
+  - valeur : chaîne de 200 caractères au plus, nombre fini de valeur absolue **inférieure à 10^8** (un téléphone converti en nombre perd son zéro et n'a plus que 9 chiffres) puis contrôlé via `String(n)`, ou booléen ; tout autre type (objet, tableau, `null`, `undefined`) refusé.
+- `class AuditPiiError extends Error` — message générique, **sans la clé ni la valeur** ; `reason: "at_sign" | "digits" | "key_format" | "forbidden_key" | "symbol_key" | "too_many_keys" | "too_long" | "non_finite" | "number_too_large" | "type"`.
 
-- [ ] Tests : payload `{ actor: hashPii(...) }` accepté ; payload contenant un e-mail ou `0612345678` → `AuditPiiError`, rien d'écrit.
+- [ ] Tests (émulateur, données fictives) : payload `{ actor: empreinte }` accepté, document relu `{ event, payload, occurredAt }` ; empreinte contenant 10 chiffres consécutifs acceptée ; `description` et `ipHash` acceptés ; compteur `42` et `99 999 999` acceptés ; payload à accesseur → seule la valeur contrôlée est écrite, aucun `@` en base ; deux appels identiques → deux documents, par `create()` seulement ; refus, **collection relue vide**, pour : e-mail, `＠` pleine largeur, `0612345678` en chaîne, `612345678`, `6123456789` et ±10^8 en nombre, chiffres pleine largeur, clé `Symbol`, `06 12 34 56 78`, `@` ou 10 chiffres dans une clé, clé hors format, chaque clé interdite (casse comprise), 21 clés, 201 caractères, `NaN`, objet imbriqué, payload non objet, événement inconnu ; le message d'`AuditPiiError` ne contient pas la donnée refusée ; erreur Firestore propagée.
 - [ ] Implémenter.
 - [ ] Commit proposé : `feat(audit): journal d'audit avec garde anti-PII`
 
@@ -170,6 +175,7 @@
 **Interfaces :**
 - Consomme : T3, T4, T5, T6, T7, T8.
 - Tout `subjectKey` (documents `guests` et `otp`, session invité) est calculé **uniquement** par `subjectKeyFor(rawEmail, PII_PEPPER)` (T3).
+- Tout appel à `appendAuditLog` ne reçoit que des empreintes (`subjectKeyFor` / `hashPii`) ou des valeurs non personnelles ; la garde anti-PII est un filet, pas la protection principale.
 - Produit :
   - Document `guests/{hashPii(email)}` : `{ email: string; status: "active" | "revoked"; addedBy: string; addedAt: Date }`. Avec `members`, c'est la seule collection où un e-mail est stocké en clair, parce que l'admin en a besoin ; il n'est affiché que sur la page admin.
   - Envoi Resend avec un délai maximal de 10 s (AbortController) ; un échec d'envoi est loggé (clé rédigée) sans changer la réponse au client.
@@ -189,6 +195,7 @@
 
 **Interfaces :**
 - Tout `subjectKey` (document `members`, session équipe) est calculé **uniquement** par `subjectKeyFor(rawEmail, PII_PEPPER)` (T3).
+- Tout appel à `appendAuditLog` ne reçoit que des empreintes (`subjectKeyFor` / `hashPii`) ou des valeurs non personnelles ; la garde anti-PII est un filet, pas la protection principale.
 - Produit :
   - Document `members/{hashPii(email)}` : `{ email: string; role: Exclude<Role, "guest">; active: boolean; updatedBy: string; updatedAt: Date }`.
   - `verifyTeamLogin(idToken: string, deps: { verifyIdToken(t: string): Promise<{ email?: string; email_verified?: boolean }> }): Promise<{ ok: true; subjectKey: string } | { ok: false; reason: "invalid_token" | "unverified" | "domain" | "not_member" | "inactive" }>` — le membre doit être présent et actif dans `members` (rôle vérifié), mais **le rôle n'est pas recopié dans la session** : il est relu à chaque requête (T6, T11).
@@ -245,7 +252,7 @@
 ## Tâche 14 — Revue sécurité et mise en ligne de recette
 
 - [ ] Lancer le subagent **`security-reviewer`** (modèle le plus capable) sur l'ensemble de la branche : auth, sessions, OTP, admin, env, en-têtes. Traiter chaque point critique ou important par un test qui échoue puis passe.
-- [ ] Vérifier : `npm run lint ; npm run typecheck ; npm run test:coverage ; npm run test:rules ; npm run test:emulator ; npm run test:e2e` → tout passe, couverture 100 % sur `lib/security` et `lib/auth`.
+- [ ] Vérifier : `npm run lint ; npm run typecheck ; npm run test:coverage ; npm run test:rules ; npm run test:emulator ; npm run test:e2e` → tout passe, couverture 100 % sur `lib/security`, `lib/auth` et `lib/audit`.
 - [ ] Retirer localhost des domaines autorisés Firebase Auth avant la mise en production.
 - [ ] Déthié (console Firebase) : activer la **politique TTL Firestore** sur `sessions.expiresAt` et `otp.expiresAt`, pour purger les sessions et codes abandonnés.
 - [ ] Déthié : variables d'environnement Vercel (production), déploiement, `seed-admin`, puis recette manuelle :
