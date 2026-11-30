@@ -115,3 +115,33 @@ describe("readJsonBody", () => {
     expect(await expectRefused(post(body), 400)).toEqual({ message: "Requête invalide." });
   });
 });
+
+describe("readJsonBody : maxBytes", () => {
+  const Credential = z.strictObject({ credential: z.string().max(4096) });
+
+  it("maxBytes 4096 : corps de 3 Ko accepté (refusé avec la limite par défaut)", async () => {
+    const body = JSON.stringify({ credential: "x".repeat(3000) });
+
+    expect((await readJsonBody(post(body), Credential, { maxBytes: 4096 })).ok).toBe(true);
+    expect((await readJsonBody(post(body), Credential)).ok).toBe(false);
+  });
+
+  it("maxBytes 4096 : Content-Length déclaré 4097 → 413 sans lecture", async () => {
+    const request = post(JSON.stringify({ credential: "x" }), { "content-length": "4097" });
+
+    const result = await readJsonBody(request, Credential, { maxBytes: 4096 });
+
+    expect(result.ok ? 0 : result.response.status).toBe(413);
+    expect(request.bodyUsed).toBe(false);
+  });
+
+  it("maxBytes 4096 : corps réel de 4097 octets → 413", async () => {
+    const padding = 4097 - JSON.stringify({ credential: "" }).length;
+    const body = JSON.stringify({ credential: "x".repeat(padding) });
+    expect(new TextEncoder().encode(body).length).toBe(4097);
+
+    const result = await readJsonBody(post(body), Credential, { maxBytes: 4096 });
+
+    expect(result.ok ? 0 : result.response.status).toBe(413);
+  });
+});

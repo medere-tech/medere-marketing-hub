@@ -35,7 +35,7 @@ describe("normalizeEmail", () => {
   });
 
   it("caractère de contrôle → null", () => {
-    expect(normalizeEmail("dethie\u0000@medere.fr")).toBeNull();
+    expect(normalizeEmail("prenom.nom\u0000@medere.fr")).toBeNull();
     expect(normalizeEmail("prenom.nom@medere.fr\r\nBcc: x@evil.io")).toBeNull();
     expect(normalizeEmail("prenom.nom@mede\u007fre.fr")).toBeNull();
     expect(normalizeEmail("prenom.nom@mede\u0085re.fr")).toBeNull();

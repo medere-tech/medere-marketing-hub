@@ -10,6 +10,7 @@ describe("COLLECTIONS", () => {
       sessions: "sessions",
       otp: "otp",
       auditLog: "audit_log",
+      loginNonces: "login_nonces",
     });
   });
 });

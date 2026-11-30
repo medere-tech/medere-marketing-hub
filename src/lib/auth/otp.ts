@@ -2,7 +2,8 @@ import "server-only";
 
 import { type DocumentData, Timestamp } from "firebase-admin/firestore";
 
-import { type AuditEvent, type AuditPayload, appendAuditLog } from "@/lib/audit/log";
+import { appendAuditLogBestEffort } from "@/lib/audit/best-effort";
+import type { AuditPayload } from "@/lib/audit/log";
 import { isGuestEmail } from "@/lib/auth/policy";
 import { createSession } from "@/lib/auth/session";
 import { OtpEmailError } from "@/lib/email/send-otp";
@@ -42,17 +43,8 @@ export type VerifyOtpResult =
   | { ok: false; reason: "invalid" }
   | { ok: false; reason: "session_error" };
 
-/**
- * Audit en meilleur effort : un échec du journal ne bloque jamais le parcours. Filet :
- * `console.error` avec un texte fixe, le nom de l'événement et l'étape, jamais l'erreur.
- */
-async function audit(event: AuditEvent, payload: AuditPayload, now: Date, stage: string) {
-  try {
-    await appendAuditLog(event, payload, now);
-  } catch {
-    console.error("Échec d'écriture du journal d'audit.", event, stage);
-  }
-}
+/** Audit en meilleur effort (filet `console.error` à texte fixe). */
+const audit = appendAuditLogBestEffort;
 
 /** Contrôle les limites dans l'ordre, avec court-circuit au premier refus. */
 async function enforceLimits(

@@ -16,7 +16,16 @@ const ENV_NAMES = [
   "RESEND_FROM",
   "UPSTASH_REDIS_REST_URL",
   "UPSTASH_REDIS_REST_TOKEN",
+  "GOOGLE_CLIENT_ID",
 ] as const;
+
+/**
+ * ID de client OAuth « Application Web » : seul le suffixe est contrôlé. Format montré par
+ * la doc officielle (« 1234567890-abc123def456.apps.googleusercontent.com »,
+ * https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid) ; la partie
+ * avant le suffixe n'y est pas spécifiée, on n'exige donc que des caractères sûrs.
+ */
+const GOOGLE_CLIENT_ID_PATTERN = /^[0-9A-Za-z][0-9A-Za-z-]*\.apps\.googleusercontent\.com$/;
 
 function isHttpsUrl(value: string): boolean {
   return URL.canParse(value) && new URL(value).protocol === "https:";
@@ -49,6 +58,7 @@ function buildSchema(onVercel: boolean) {
     RESEND_FROM: z.literal(EXPECTED_RESEND_FROM),
     UPSTASH_REDIS_REST_URL: z.string().refine(isHttpsUrl),
     UPSTASH_REDIS_REST_TOKEN: z.string(),
+    GOOGLE_CLIENT_ID: z.string().regex(GOOGLE_CLIENT_ID_PATTERN),
   });
 }
 

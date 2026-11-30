@@ -4,6 +4,8 @@ import { EnvError, parseEnv } from "@/lib/security/env";
 
 const PRIVATE_KEY_BODY = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC";
 const PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----\n${PRIVATE_KEY_BODY}\n-----END PRIVATE KEY-----\n`;
+// Exemple de la doc officielle Google (get-google-api-clientid), aucune valeur réelle.
+const GOOGLE_CLIENT_ID = "1234567890-abc123def456.apps.googleusercontent.com";
 const PRIVATE_KEY_ESCAPED = PRIVATE_KEY.replaceAll("\n", "\\n");
 
 function validRaw(): Record<string, string | undefined> {
@@ -18,6 +20,7 @@ function validRaw(): Record<string, string | undefined> {
     RESEND_FROM: "Médéré Marketing Hub <codes@notifications.medere.fr>",
     UPSTASH_REDIS_REST_URL: "https://eu1-test.upstash.io",
     UPSTASH_REDIS_REST_TOKEN: "jetonUpstashSecret456",
+    GOOGLE_CLIENT_ID: GOOGLE_CLIENT_ID,
   };
 }
 
@@ -44,6 +47,7 @@ describe("parseEnv", () => {
       RESEND_FROM: "Médéré Marketing Hub <codes@notifications.medere.fr>",
       UPSTASH_REDIS_REST_URL: "https://eu1-test.upstash.io",
       UPSTASH_REDIS_REST_TOKEN: "jetonUpstashSecret456",
+      GOOGLE_CLIENT_ID: GOOGLE_CLIENT_ID,
     });
   });
 
@@ -85,6 +89,7 @@ describe("parseEnv", () => {
       "RESEND_FROM",
       "UPSTASH_REDIS_REST_URL",
       "UPSTASH_REDIS_REST_TOKEN",
+      "GOOGLE_CLIENT_ID",
     ]) {
       expect(error.message).toContain(name);
     }
@@ -134,6 +139,16 @@ describe("parseEnv", () => {
       parseEnv({ ...validRaw(), UPSTASH_REDIS_REST_URL: "http://eu1-test.upstash.io" }),
     );
     expect(error.message).toContain("UPSTASH_REDIS_REST_URL");
+  });
+
+  it.each([
+    ["sans suffixe", "1234567890-abc123def456"],
+    ["suffixe imité", "1234567890-abc.apps.googleusercontent.com.evil.io"],
+    ["suffixe seul", ".apps.googleusercontent.com"],
+    ["espaces", " 1234567890-abc.apps.googleusercontent.com"],
+  ])("GOOGLE_CLIENT_ID %s → refus", (_label, value) => {
+    const error = errorOf(() => parseEnv({ ...validRaw(), GOOGLE_CLIENT_ID: value }));
+    expect(error.message).toContain("GOOGLE_CLIENT_ID");
   });
 
   it("APP_ORIGIN qui n'est pas une URL → refus", () => {

@@ -1,0 +1,40 @@
+/*
+ * Mise en page neutre de /connexion. Aucune couleur codée en dur : S4 branchera les variables
+ * de style partagées (les valeurs après la virgule ne sont que des replis).
+ */
+.page {
+  max-width: var(--mh-content-narrow, 32rem);
+  margin: 0 auto;
+  padding: var(--mh-space-6, 2rem) var(--mh-space-4, 1rem);
+}
+
+.title {
+  margin: 0 0 var(--mh-space-6, 2rem);
+}
+
+.section {
+  margin-block-end: var(--mh-space-6, 2rem);
+}
+
+.sectionTitle {
+  margin: 0 0 var(--mh-space-2, 0.5rem);
+}
+
+.help {
+  margin: 0 0 var(--mh-space-4, 1rem);
+}
+
+.google {
+  display: grid;
+  gap: var(--mh-space-2, 0.5rem);
+}
+
+.googleButton {
+  min-height: 44px;
+}
+
+.status,
+.error {
+  margin: 0;
+  min-height: 1.5em;
+}

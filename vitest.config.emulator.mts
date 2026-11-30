@@ -35,7 +35,12 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text"],
       reportsDirectory: "coverage/emulator",
-      include: ["src/lib/auth/session.ts", "src/lib/auth/otp.ts", "src/lib/audit/log.ts"],
+      include: [
+        "src/lib/auth/session.ts",
+        "src/lib/auth/otp.ts",
+        "src/lib/auth/google.ts",
+        "src/lib/audit/log.ts",
+      ],
       thresholds: {
         lines: 100,
         functions: 100,

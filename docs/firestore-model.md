@@ -48,6 +48,14 @@ Un document par invité : un nouveau code remplace l'ancien.
 
 Supprimé après un succès, au 5e échec, à l'expiration constatée et si l'invité est révoqué.
 
+## `login_nonces/{sha256Hex(nonce)}` — nonces de connexion Google consommés (T10)
+
+Créé par `create()` à la connexion d'un compte Workspace `@medere.fr` (usage unique : un second `create` échoue) ; aucun nonce en clair ni adresse.
+
+| Champ | Type | Remarque |
+|---|---|---|
+| `expiresAt` | `Timestamp` | Consommation + 2 h (vie d'un ID token Google : 1 h + 300 s). Politique TTL Firestore (T14) |
+
 ## `audit_log/{id automatique}` — journal en ajout seul (T7)
 
 Créé par `create()` uniquement ; aucune modification ni suppression par le code.

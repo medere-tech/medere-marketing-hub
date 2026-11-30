@@ -48,22 +48,25 @@ async function readCapped(request: Request, max: number): Promise<Uint8Array | n
 /**
  * Corps JSON d'une route, contrôlé avant usage :
  * - `Content-Type` `application/json` (paramètres comme `charset` tolérés), sinon 415 ;
- * - `Content-Length` déclaré > 2 Ko → 413 sans lecture ; longueur réellement lue > 2 Ko → 413 ;
+ * - `Content-Length` déclaré > `maxBytes` (2 Ko par défaut) → 413 sans lecture ; longueur réellement
+ *   lue > `maxBytes` → 413 ;
  * - UTF-8 invalide, JSON invalide ou schéma Zod refusé → 400.
  * Messages génériques, `Cache-Control: no-store`.
  */
 export async function readJsonBody<T>(
   request: Request,
   schema: z.ZodType<T>,
+  options: { maxBytes?: number } = {},
 ): Promise<JsonBodyResult<T>> {
+  const maxBytes = options.maxBytes ?? MAX_BODY_BYTES;
   const mediaType = (request.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
   if (mediaType !== "application/json") {
     return refuse(415, "Type de contenu non pris en charge.");
   }
   const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > MAX_BODY_BYTES) return refuse(413, "Requête trop volumineuse.");
+  if (declared > maxBytes) return refuse(413, "Requête trop volumineuse.");
 
-  const bytes = await readCapped(request, MAX_BODY_BYTES);
+  const bytes = await readCapped(request, maxBytes);
   if (bytes === null) return refuse(413, "Requête trop volumineuse.");
 
   let parsed: unknown;
