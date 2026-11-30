@@ -107,4 +107,4 @@ Backlog transverse : CI GitHub Actions (tests unitaires, règles, émulateur) su
 - `docs/design.md` — le design validé : intention, architecture, logique métier, accès et sécurité, sprints. **Source de vérité fonctionnelle.**
 - Constats S0 conservés hors dépôt (projet Claude privé) — HubSpot, Airtable, GA4, rapprochement, quotas et décisions de Déthié. Ne jamais les recréer dans le dépôt.
 - `docs/sprint-1-socle-securise.md` — la spec du sprint en cours (tâches 1 à 14).
-- `docs/firestore-model.md` — modèle Firestore, **à créer en S1**.
+- `docs/firestore-model.md` — modèle Firestore (champs et types de `members`, `guests`, `sessions`, `otp`, `audit_log`), à compléter au fil des sprints.

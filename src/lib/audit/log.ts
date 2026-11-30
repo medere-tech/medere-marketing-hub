@@ -20,6 +20,7 @@ export const AUDIT_EVENTS = [
   "guest.revoked",
   "session.revoked",
   "ratelimit.degraded",
+  "otp.request.failed",
 ] as const;
 
 export type AuditEvent = (typeof AUDIT_EVENTS)[number];

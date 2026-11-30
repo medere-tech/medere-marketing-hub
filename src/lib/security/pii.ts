@@ -27,3 +27,13 @@ export function redact(text: string, secrets: string[]): string {
     .sort((a, b) => b.length - a.length)
     .reduce((result, secret) => result.split(secret).join("***"), text);
 }
+
+/**
+ * Clé de sujet (documents `guests`, `members`, `otp`, sessions) : `normalizeEmail` puis
+ * `hashPii`. **Seule fonction autorisée** pour calculer un `subjectKey`. `null` si
+ * l'adresse est refusée par `normalizeEmail`.
+ */
+export function subjectKeyFor(rawEmail: string, pepper: string): string | null {
+  const email = normalizeEmail(rawEmail);
+  return email === null ? null : hashPii(email, pepper);
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { hmacHex } from "@/lib/security/crypto";
-import { hashPii, normalizeEmail, redact } from "@/lib/security/pii";
+import { hashPii, normalizeEmail, redact, subjectKeyFor } from "@/lib/security/pii";
 
 describe("normalizeEmail", () => {
   it("trim + minuscules", () => {
@@ -71,5 +71,32 @@ describe("redact", () => {
 
   it("masque le secret le plus long d'abord (aucun fragment ne fuit)", () => {
     expect(redact("cle=abcdef", ["abc", "abcdef"])).toBe("cle=***");
+  });
+});
+
+describe("subjectKeyFor", () => {
+  const pepper = "p".repeat(32);
+
+  it("= hashPii(normalizeEmail(x), pepper)", () => {
+    expect(subjectKeyFor("prenom.nom@example.invalid", pepper)).toBe(
+      hashPii("prenom.nom@example.invalid", pepper),
+    );
+  });
+
+  it("casse et espaces → même clé", () => {
+    expect(subjectKeyFor("  Prenom.Nom@EXAMPLE.invalid ", pepper)).toBe(
+      subjectKeyFor("prenom.nom@example.invalid", pepper),
+    );
+  });
+
+  it("adresse refusée par normalizeEmail → null", () => {
+    expect(subjectKeyFor("a@b@c", pepper)).toBeNull();
+    expect(subjectKeyFor("", pepper)).toBeNull();
+  });
+
+  it("poivre différent → clé différente ; empreinte hexadécimale de 64 caractères", () => {
+    const key = subjectKeyFor("prenom.nom@example.invalid", pepper);
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
+    expect(key).not.toBe(subjectKeyFor("prenom.nom@example.invalid", "q".repeat(32)));
   });
 });
