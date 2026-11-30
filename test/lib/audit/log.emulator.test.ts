@@ -75,7 +75,7 @@ afterAll(async () => {
 });
 
 describe("AUDIT_EVENTS", () => {
-  it("liste exactement les 14 événements de la spec", () => {
+  it("liste exactement les 15 événements de la spec", () => {
     expect([...AUDIT_EVENTS].sort()).toEqual(
       [
         "login.google.success",
@@ -92,6 +92,7 @@ describe("AUDIT_EVENTS", () => {
         "session.revoked",
         "ratelimit.degraded",
         "otp.request.failed",
+        "request.ip_unknown",
       ].sort(),
     );
   });
@@ -183,6 +184,14 @@ describe("appendAuditLog : écriture", () => {
       stage: "send",
       subject: ACTOR,
       httpStatus: 503,
+    });
+  });
+
+  it("« request.ip_unknown » { route } : accepté", async () => {
+    await appendAuditLog("request.ip_unknown", { route: "otp.request" }, T0);
+
+    expect((await auditCollection().get()).docs[0]?.data().payload).toEqual({
+      route: "otp.request",
     });
   });
 

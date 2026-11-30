@@ -13,6 +13,7 @@ const EMULATOR_COVERED = [
   "src/lib/auth/session.ts",
   "src/lib/auth/otp.ts",
   "src/lib/auth/google.ts",
+  "src/lib/auth/access.ts",
   "src/lib/audit/log.ts",
 ];
 
@@ -86,6 +87,12 @@ export default defineConfig({
           statements: 100,
         },
         "src/lib/http/**/*.ts": {
+          lines: 100,
+          functions: 100,
+          branches: 100,
+          statements: 100,
+        },
+        "src/app/api/auth/logout/**/*.ts": {
           lines: 100,
           functions: 100,
           branches: 100,

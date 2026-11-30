@@ -1,0 +1,17 @@
+/* Accueil provisoire : neutre, sans couleur codée en dur (S4 branchera les variables partagées). */
+.page {
+  max-width: var(--mh-content-narrow, 40rem);
+  margin: 0 auto;
+  padding: var(--mh-space-6, 2rem) var(--mh-space-4, 1rem);
+}
+
+.button {
+  min-height: 44px;
+  padding: 0 var(--mh-space-4, 1rem);
+  cursor: pointer;
+}
+
+.button:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}

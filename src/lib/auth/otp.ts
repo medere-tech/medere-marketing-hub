@@ -38,7 +38,7 @@ export type RequestOtpResult =
   { outcome: "accepted" } | { outcome: "rate_limited"; retryAfterS: number };
 
 export type VerifyOtpResult =
-  | { ok: true; token: string; expiresAt: Date }
+  | { ok: true; token: string; expiresAt: Date; absoluteExpiresAt: Date }
   | { ok: false; reason: "rate_limited"; retryAfterS: number }
   | { ok: false; reason: "invalid" }
   | { ok: false; reason: "session_error" };
@@ -223,7 +223,7 @@ export async function verifyOtp(
   }
 
   // Code consommé dans la transaction : une seule session possible.
-  let session: { token: string; expiresAt: Date };
+  let session: Awaited<ReturnType<typeof createSession>>;
   try {
     session = await createSession({ subjectType: "guest", subjectKey: subject }, now);
   } catch {
@@ -231,5 +231,10 @@ export async function verifyOtp(
     return { ok: false, reason: "session_error" };
   }
   await audit("otp.verify.success", { subject }, now, "verify");
-  return { ok: true, token: session.token, expiresAt: session.expiresAt };
+  return {
+    ok: true,
+    token: session.token,
+    expiresAt: session.expiresAt,
+    absoluteExpiresAt: session.absoluteExpiresAt,
+  };
 }

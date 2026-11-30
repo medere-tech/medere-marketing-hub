@@ -1,6 +1,9 @@
 # Pre-push : génération des types de routes Next, typecheck, puis tests
 # unitaires avant tout envoi. `next typegen` est requis sur un clone neuf :
 # sans lui, tsc ne connaît pas les types globaux de routes (LayoutProps…).
+# `node scripts/clean-dev-types.mjs` supprime d'abord .next/dev/types (types de
+# `next dev`, périmés après la suppression d'une page) ; même commande que le
+# script npm `typecheck`, appelée par node directement.
 # Même contournement Windows que pre-commit (BUG-001) : jamais npm/npx,
 # binaires locaux de node_modules/.bin, node.exe garanti sur le PATH.
 
@@ -13,4 +16,4 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
-next typegen && tsc --noEmit && vitest run
+node scripts/clean-dev-types.mjs && next typegen && tsc --noEmit && vitest run

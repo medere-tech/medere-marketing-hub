@@ -13,6 +13,7 @@ import {
   GUEST_SESSION_MS,
   revokeAllForSubject,
   revokeSession,
+  SESSION_ABSOLUTE_MS,
   TEAM_REFRESH_AFTER_MS,
   TEAM_SESSION_MS,
 } from "@/lib/auth/session";
@@ -102,6 +103,7 @@ describe("durées", () => {
     expect(TEAM_SESSION_MS).toBe(30 * DAY_MS);
     expect(GUEST_SESSION_MS).toBe(90 * DAY_MS);
     expect(TEAM_REFRESH_AFTER_MS).toBe(DAY_MS);
+    expect(SESSION_ABSOLUTE_MS).toBe(90 * DAY_MS);
   });
 });
 
@@ -126,6 +128,19 @@ describe("createSession", () => {
     });
     expect(data).not.toHaveProperty("role");
     expect(expiresAt).toEqual(at(30));
+  });
+
+  it("membre : échéance absolue rendue = création + 90 j (pour le Max-Age du cookie)", async () => {
+    const created = await createSession({ subjectType: "member", subjectKey: MEMBER_KEY }, T0);
+
+    expect(created.absoluteExpiresAt).toEqual(at(90));
+  });
+
+  it("invité : échéance absolue = expiration = création + 90 j", async () => {
+    const created = await createSession({ subjectType: "guest", subjectKey: GUEST_KEY }, T0);
+
+    expect(created.absoluteExpiresAt).toEqual(at(90));
+    expect(created.expiresAt).toEqual(at(90));
   });
 
   it("jeton au format de generateToken (43 caractères base64url)", async () => {
@@ -170,6 +185,7 @@ describe("getSession", () => {
       createdAt: T0,
       lastSeenAt: T0,
       expiresAt: at(30),
+      absoluteExpiresAt: at(90),
     });
   });
 
@@ -269,6 +285,53 @@ describe("getSession", () => {
     );
 
     await expect(getSession(token, at(29))).rejects.toThrow("panne simulée");
+  });
+});
+
+describe("getSession : plafond absolu de 90 jours (équipe)", () => {
+  async function activeMember() {
+    const { token } = await createSession({ subjectType: "member", subjectKey: MEMBER_KEY }, T0);
+    // Activité quotidienne : la session glissante est prolongée chaque jour.
+    for (let day = 1; day <= 80; day += 1) await getSession(token, at(day, SECOND_MS));
+    return token;
+  }
+
+  it("membre actif tous les jours : prolongation plafonnée à J+90", async () => {
+    const token = await activeMember();
+
+    const session = await getSession(token, at(89));
+
+    expect(session?.expiresAt).toEqual(at(90));
+    expect(session?.absoluteExpiresAt).toEqual(at(90));
+    expect((await storedSession(token)).data()?.expiresAt).toEqual(Timestamp.fromDate(at(90)));
+  });
+
+  it("membre actif tous les jours : refusé et supprimé à J+90, sans exception", async () => {
+    const token = await activeMember();
+    await getSession(token, at(89));
+
+    expect(await getSession(token, at(90))).toBeNull();
+    expect((await storedSession(token)).exists).toBe(false);
+  });
+
+  it("session dont expiresAt dépasse le plafond (donnée ancienne ou altérée) → refusée à J+90", async () => {
+    const { token } = await createSession({ subjectType: "member", subjectKey: MEMBER_KEY }, T0);
+    await sessionsCollection()
+      .doc(sha256Hex(token))
+      .update({ expiresAt: at(120), lastSeenAt: at(89) });
+
+    expect(await getSession(token, at(90, SECOND_MS))).toBeNull();
+    expect((await storedSession(token)).exists).toBe(false);
+  });
+
+  it("invité inchangé : J+90 absolus, jamais prolongé, absoluteExpiresAt = J+90", async () => {
+    const { token } = await createSession({ subjectType: "guest", subjectKey: GUEST_KEY }, T0);
+
+    const session = await getSession(token, at(60));
+
+    expect(session?.expiresAt).toEqual(at(90));
+    expect(session?.absoluteExpiresAt).toEqual(at(90));
+    expect(await getSession(token, at(90))).toBeNull();
   });
 });
 

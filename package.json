@@ -10,7 +10,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "next typegen && tsc --noEmit",
+    "typecheck": "node scripts/clean-dev-types.mjs && next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:rules": "firebase emulators:exec --only firestore --project demo-medere-marketing-hub \"vitest run --config vitest.config.firestore-rules.mts\"",
     "test:emulator": "firebase emulators:exec --only firestore --project demo-medere-marketing-hub \"vitest run --config vitest.config.emulator.mts\"",

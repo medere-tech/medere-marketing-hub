@@ -4,8 +4,8 @@ import { z } from "zod";
 import { SESSION_COOKIE, sessionCookieAttributes } from "@/lib/auth/cookie";
 import { verifyOtp } from "@/lib/auth/otp";
 import { jsonResponse, readJsonBody } from "@/lib/http/json-request";
+import { clientIpFor } from "@/lib/security/client-ip-signal";
 import { getEnv } from "@/lib/security/env";
-import { clientIp } from "@/lib/security/rate-limit";
 import { createUpstashStore } from "@/lib/security/rate-limit-upstash";
 import { assertSameOrigin } from "@/lib/security/same-origin";
 
@@ -26,24 +26,20 @@ export async function POST(request: Request): Promise<Response> {
     if (!body.ok) return body.response;
 
     const now = new Date();
-    const result = await verifyOtp(
-      body.data.email,
-      body.data.code,
-      clientIp(request.headers),
-      now,
-      {
-        pepper: env.PII_PEPPER,
-        limitStore: createUpstashStore({
-          url: env.UPSTASH_REDIS_REST_URL,
-          token: env.UPSTASH_REDIS_REST_TOKEN,
-        }),
-      },
-    );
+    const ip = await clientIpFor(request.headers, "otp.verify", now);
+    const result = await verifyOtp(body.data.email, body.data.code, ip, now, {
+      pepper: env.PII_PEPPER,
+      limitStore: createUpstashStore({
+        url: env.UPSTASH_REDIS_REST_URL,
+        token: env.UPSTASH_REDIS_REST_TOKEN,
+      }),
+    });
     if (result.ok) {
       (await cookies()).set(
         SESSION_COOKIE,
         result.token,
-        sessionCookieAttributes(result.expiresAt, now),
+        // Max-Age = échéance absolue : le cookie n’est jamais reposé ensuite.
+        sessionCookieAttributes(result.absoluteExpiresAt, now),
       );
       return jsonResponse(200, { message: "Connexion réussie." });
     }

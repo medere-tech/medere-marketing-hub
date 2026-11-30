@@ -371,6 +371,7 @@ describe("verifyOtp", () => {
       ok: true,
       token: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
       expiresAt: new Date(later(MINUTE).getTime() + GUEST_SESSION_MS),
+      absoluteExpiresAt: new Date(later(MINUTE).getTime() + GUEST_SESSION_MS),
     });
     const session = await db()
       .collection(COLLECTIONS.sessions)

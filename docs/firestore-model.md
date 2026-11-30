@@ -33,7 +33,9 @@ Le jeton n'est jamais stocké ; l'identifiant du document est son SHA-256.
 | `subjectKey` | `string` | |
 | `createdAt` | `Timestamp` | |
 | `lastSeenAt` | `Timestamp` | Réécrit au plus une fois par 24 h |
-| `expiresAt` | `Timestamp` | Équipe : 30 jours glissants ; invité : 90 jours absolus. Politique TTL Firestore (T14) |
+| `expiresAt` | `Timestamp` | Équipe : 30 jours glissants, jamais au-delà de `createdAt` + 90 j ; invité : 90 jours absolus. Politique TTL Firestore (T14) |
+
+Plafond absolu : `createdAt` + 90 jours, **calculé** (non stocké) ; toute session au-delà est refusée et supprimée.
 
 ## `otp/{subjectKey}` — code invité en cours (T9)
 

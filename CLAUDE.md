@@ -78,6 +78,8 @@ Les pratiques de medere-prospection et medere-dendreo-dashboard sont un point de
 
 Interdits complémentaires : ne jamais supprimer ni modifier un fichier de `docs/` sans demande explicite ; ne jamais laisser un correctif provisoire en place.
 
+**Server Actions** : aucune en S1. Toute Server Action future appelle `assertSameOrigin` et la garde (`requireSession`, contrôle de rôle) **à l'intérieur de l'action** : le contrôle natif de Next laisse passer une requête sans en-tête `Origin`, et une garde de page ne couvre pas les actions qu'elle contient.
+
 `npm run test:emulator` est obligatoire avant toute proposition de commit touchant `src/lib/auth`, `src/lib/audit` ou `src/lib/firestore`.
 
 ---

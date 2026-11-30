@@ -4,8 +4,8 @@ import { z } from "zod";
 import { requestOtp } from "@/lib/auth/otp";
 import { sendOtpEmail } from "@/lib/email/send-otp";
 import { jsonResponse, readJsonBody } from "@/lib/http/json-request";
+import { clientIpFor } from "@/lib/security/client-ip-signal";
 import { getEnv } from "@/lib/security/env";
-import { clientIp } from "@/lib/security/rate-limit";
 import { createUpstashStore } from "@/lib/security/rate-limit-upstash";
 import { assertSameOrigin } from "@/lib/security/same-origin";
 
@@ -29,7 +29,9 @@ export async function POST(request: Request): Promise<Response> {
     const body = await readJsonBody(request, RequestBody);
     if (!body.ok) return body.response;
 
-    const result = await requestOtp(body.data.email, clientIp(request.headers), new Date(), {
+    const now = new Date();
+    const ip = await clientIpFor(request.headers, "otp.request", now);
+    const result = await requestOtp(body.data.email, ip, now, {
       pepper: env.PII_PEPPER,
       limitStore: createUpstashStore({
         url: env.UPSTASH_REDIS_REST_URL,

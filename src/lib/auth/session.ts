@@ -19,7 +19,10 @@ export type Session = {
   subjectKey: string;
   createdAt: Date;
   lastSeenAt: Date;
+  /** Échéance effective : jamais au-delà de `absoluteExpiresAt`. */
   expiresAt: Date;
+  /** Échéance absolue = `createdAt` + 90 j (calculée, non stockée) : plafond sans exception. */
+  absoluteExpiresAt: Date;
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -28,6 +31,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const TEAM_SESSION_MS = 30 * DAY_MS;
 /** Invité : 90 jours absolus, jamais prolongés. */
 export const GUEST_SESSION_MS = 90 * DAY_MS;
+/**
+ * Plafond absolu de toute session (équipe et invité) : 90 jours après `createdAt`, sans
+ * exception. Calculé depuis `createdAt` (champ déjà stocké, jamais réécrit), et non stocké :
+ * une seule source de vérité, aucune migration, et une session ancienne ou altérée dont
+ * `expiresAt` dépasserait le plafond est quand même refusée.
+ */
+export const SESSION_ABSOLUTE_MS = 90 * DAY_MS;
 /**
  * Délai avant réécriture de `lastSeenAt` (membre et invité) ; pour un membre,
  * la même écriture prolonge `expiresAt`.
@@ -47,6 +57,10 @@ function durationFor(subjectType: SubjectType): number {
   return subjectType === "member" ? TEAM_SESSION_MS : GUEST_SESSION_MS;
 }
 
+function earliest(a: Date, b: Date): Date {
+  return a.getTime() <= b.getTime() ? a : b;
+}
+
 function toSession(tokenHash: string, data: DocumentData | undefined): Session | null {
   if (
     (data?.subjectType !== "member" && data?.subjectType !== "guest") ||
@@ -57,13 +71,16 @@ function toSession(tokenHash: string, data: DocumentData | undefined): Session |
   ) {
     return null;
   }
+  const createdAt = data.createdAt.toDate();
+  const absoluteExpiresAt = new Date(createdAt.getTime() + SESSION_ABSOLUTE_MS);
   return {
     tokenHash,
     subjectType: data.subjectType,
     subjectKey: data.subjectKey,
-    createdAt: data.createdAt.toDate(),
+    createdAt,
     lastSeenAt: data.lastSeenAt.toDate(),
-    expiresAt: data.expiresAt.toDate(),
+    expiresAt: earliest(data.expiresAt.toDate(), absoluteExpiresAt),
+    absoluteExpiresAt,
   };
 }
 
@@ -83,13 +100,17 @@ function isNotFound(error: unknown): boolean {
 export async function createSession(
   input: { subjectType: SubjectType; subjectKey: string },
   now: Date,
-): Promise<{ token: string; expiresAt: Date }> {
+): Promise<{ token: string; expiresAt: Date; absoluteExpiresAt: Date }> {
   if (!HEX_DIGEST_PATTERN.test(input.subjectKey)) {
     // Garde-fou : une adresse en clair ne doit jamais atterrir dans `sessions`.
     throw new Error("subjectKey invalide : empreinte hexadécimale de 64 caractères attendue.");
   }
   const token = generateToken();
-  const expiresAt = new Date(now.getTime() + durationFor(input.subjectType));
+  const absoluteExpiresAt = new Date(now.getTime() + SESSION_ABSOLUTE_MS);
+  const expiresAt = earliest(
+    new Date(now.getTime() + durationFor(input.subjectType)),
+    absoluteExpiresAt,
+  );
   await sessions().doc(sha256Hex(token)).create({
     subjectType: input.subjectType,
     subjectKey: input.subjectKey,
@@ -97,15 +118,17 @@ export async function createSession(
     lastSeenAt: now,
     expiresAt,
   });
-  return { token, expiresAt };
+  // `absoluteExpiresAt` sert au Max-Age du cookie, posé une fois et jamais reposé.
+  return { token, expiresAt, absoluteExpiresAt };
 }
 
 /**
  * Session valide pour ce jeton, ou `null`.
  * - absent ou mal formé → `null` sans lecture ;
- * - expirée (`now >= expiresAt`) → supprimée puis `null` ;
+ * - expirée (`now >= expiresAt`, `expiresAt` étant plafonné à `createdAt` + 90 j) → supprimée
+ *   puis `null` ;
  * - `lastSeenAt` plus vieux que 24 h → `lastSeenAt = now`, et pour un membre
- *   `expiresAt = now + 30 j` ; un invité n'est jamais prolongé ;
+ *   `expiresAt = min(now + 30 j, createdAt + 90 j)` ; un invité n'est jamais prolongé ;
  * - révoquée pendant cette mise à jour → `null` (jamais d'erreur).
  */
 export async function getSession(token: string | undefined, now: Date): Promise<Session | null> {
@@ -128,7 +151,7 @@ export async function getSession(token: string | undefined, now: Date): Promise<
     lastSeenAt: now,
     expiresAt:
       session.subjectType === "member"
-        ? new Date(now.getTime() + TEAM_SESSION_MS)
+        ? earliest(new Date(now.getTime() + TEAM_SESSION_MS), session.absoluteExpiresAt)
         : session.expiresAt,
   };
   try {

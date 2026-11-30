@@ -10,7 +10,8 @@ import { createLoginNonce, LOGIN_NONCE_COOKIE } from "@/lib/auth/login-nonce";
 import { createSession } from "@/lib/auth/session";
 import { jsonResponse, readJsonBody } from "@/lib/http/json-request";
 import { getEnv } from "@/lib/security/env";
-import { checkLimit, clientIp } from "@/lib/security/rate-limit";
+import { clientIpFor } from "@/lib/security/client-ip-signal";
+import { checkLimit } from "@/lib/security/rate-limit";
 import { createUpstashStore } from "@/lib/security/rate-limit-upstash";
 import { assertSameOrigin } from "@/lib/security/same-origin";
 
@@ -43,7 +44,8 @@ export async function POST(request: Request): Promise<Response> {
     if (!body.ok) return body.response;
 
     const now = new Date();
-    const limit = await checkLimit("googleLoginIp", clientIp(request.headers), now, {
+    const ip = await clientIpFor(request.headers, "google.login", now);
+    const limit = await checkLimit("googleLoginIp", ip, now, {
       store: createUpstashStore({
         url: env.UPSTASH_REDIS_REST_URL,
         token: env.UPSTASH_REDIS_REST_TOKEN,
@@ -92,7 +94,13 @@ export async function POST(request: Request): Promise<Response> {
       { subjectType: "member", subjectKey: result.subjectKey },
       now,
     );
-    cookieStore.set(SESSION_COOKIE, session.token, sessionCookieAttributes(session.expiresAt, now));
+    // Max-Age = échéance absolue (création + 90 j) : le cookie n’est jamais reposé ensuite ;
+    // l’inactivité de 30 jours est appliquée en base.
+    cookieStore.set(
+      SESSION_COOKIE,
+      session.token,
+      sessionCookieAttributes(session.absoluteExpiresAt, now),
+    );
     await appendAuditLogBestEffort(
       "login.google.success",
       { subject: result.subjectKey },

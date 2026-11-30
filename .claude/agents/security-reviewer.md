@@ -65,7 +65,7 @@ Puis vérifie que `.env*` (sauf `.env.example`), `coverage/`, `*.log` sont ignor
 
 ## 7. En-têtes et exposition
 - HSTS, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Cross-Origin-Opener-Policy`, `Permissions-Policy`, CSP sans `'unsafe-inline'` pour les scripts (nonce), `X-Robots-Tag: noindex, nofollow`, `robots.txt` `Disallow: /`.
-- Seule `/connexion` s'ouvre à Google Identity Services (origines `accounts.google.com/gsi/` en CSP, `Referrer-Policy: strict-origin-when-cross-origin`, COOP `same-origin-allow-popups`, `identity-credentials-get=(self "https://accounts.google.com")`, à confirmer au premier essai) ; ailleurs : aucune origine Google, `no-referrer`, COOP `same-origin`, `identity-credentials-get=()`.
+- Seule `/connexion` s'ouvre à Google Identity Services (origines `accounts.google.com/gsi/` en CSP, `Referrer-Policy: strict-origin-when-cross-origin`, COOP `same-origin-allow-popups`, `identity-credentials-get=(self "https://accounts.google.com")`, à confirmer au premier essai) ; ailleurs : aucune origine Google, `Referrer-Policy: same-origin` (jamais `no-referrer`, qui ferait envoyer `Origin: null` aux formulaires HTML ; `assertSameOrigin` reste strict), COOP `same-origin`, `identity-credentials-get=()`.
 - Aucune route ne renvoie de données sans session.
 
 ## 8. Dépendances

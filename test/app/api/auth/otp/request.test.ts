@@ -17,9 +17,15 @@ vi.mock("@/lib/security/rate-limit-upstash", () => ({
 vi.mock("@/lib/auth/otp", () => ({ requestOtp: mocks.requestOtp }));
 vi.mock("@/lib/email/send-otp", () => ({ sendOtpEmail: mocks.sendOtpEmail }));
 
+const ipMocks = vi.hoisted(() => ({
+  clientIpFor: vi.fn(async () => "192.0.2.10"),
+}));
+vi.mock("@/lib/security/client-ip-signal", () => ({ clientIpFor: ipMocks.clientIpFor }));
+
 const { POST, maxDuration } = await import("@/app/api/auth/otp/request/route");
 
 const PATH = "/api/auth/otp/request";
+const BODY_OTP_REQUEST = { email: "invite.test@novetude.com" };
 const EMAIL = "invite.test@novetude.com";
 const STORE = { kind: "store-fictif" };
 const ACCEPTED = { message: "Si cette adresse est autorisée, un code vient d'être envoyé." };
@@ -148,5 +154,19 @@ describe("POST /api/auth/otp/request", () => {
     const response = await POST(postJson(PATH, { email: EMAIL }));
 
     await expectJson(response, 500, { message: "Une erreur est survenue." });
+  });
+});
+
+describe("IP du client (otp.request)", () => {
+  it("passe par clientIpFor avec le nom de la route (signalement « unknown » sur Vercel)", async () => {
+    const route = await import("@/lib/security/client-ip-signal");
+    expect(route.clientIpFor).toBe(ipMocks.clientIpFor);
+    ipMocks.clientIpFor.mockClear();
+    await POST(postJson(PATH, BODY_OTP_REQUEST));
+    expect(ipMocks.clientIpFor).toHaveBeenCalledWith(
+      expect.any(Headers),
+      "otp.request",
+      expect.any(Date),
+    );
   });
 });

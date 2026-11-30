@@ -17,9 +17,15 @@ vi.mock("@/lib/security/rate-limit-upstash", () => ({
 }));
 vi.mock("@/lib/auth/otp", () => ({ verifyOtp: mocks.verifyOtp }));
 
+const ipMocks = vi.hoisted(() => ({
+  clientIpFor: vi.fn(async () => "192.0.2.10"),
+}));
+vi.mock("@/lib/security/client-ip-signal", () => ({ clientIpFor: ipMocks.clientIpFor }));
+
 const { POST } = await import("@/app/api/auth/otp/verify/route");
 
 const PATH = "/api/auth/otp/verify";
+const BODY_OTP_VERIFY = { email: "invite.test@novetude.com", code: "123456" };
 const EMAIL = "invite.test@novetude.com";
 const STORE = { kind: "store-fictif" };
 const TOKEN = "A".repeat(43);
@@ -43,8 +49,9 @@ afterEach(() => {
 
 describe("POST /api/auth/otp/verify", () => {
   it("succès → 200, cookie de session posé avec les attributs de T6, no-store", async () => {
-    const expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
-    mocks.verifyOtp.mockResolvedValue({ ok: true, token: TOKEN, expiresAt });
+    const expiresAt = new Date(Date.now() + 89 * 24 * 60 * 60 * 1000);
+    const absoluteExpiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
+    mocks.verifyOtp.mockResolvedValue({ ok: true, token: TOKEN, expiresAt, absoluteExpiresAt });
 
     const response = await POST(postJson(PATH, { email: EMAIL, code: "123456" }));
 
@@ -59,7 +66,7 @@ describe("POST /api/auth/otp/verify", () => {
     expect(mocks.cookieSet).toHaveBeenCalledWith(
       SESSION_COOKIE,
       TOKEN,
-      sessionCookieAttributes(expiresAt, now as Date),
+      sessionCookieAttributes(absoluteExpiresAt, now as Date),
     );
   });
 
@@ -137,5 +144,19 @@ describe("POST /api/auth/otp/verify", () => {
   ])("%s → 400", async (_label, body) => {
     await expectJson(await POST(postJson(PATH, body)), 400, { message: "Requête invalide." });
     expect(mocks.verifyOtp).not.toHaveBeenCalled();
+  });
+});
+
+describe("IP du client (otp.verify)", () => {
+  it("passe par clientIpFor avec le nom de la route (signalement « unknown » sur Vercel)", async () => {
+    const route = await import("@/lib/security/client-ip-signal");
+    expect(route.clientIpFor).toBe(ipMocks.clientIpFor);
+    ipMocks.clientIpFor.mockClear();
+    await POST(postJson(PATH, BODY_OTP_VERIFY));
+    expect(ipMocks.clientIpFor).toHaveBeenCalledWith(
+      expect.any(Headers),
+      "otp.verify",
+      expect.any(Date),
+    );
   });
 });

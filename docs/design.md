@@ -139,19 +139,21 @@ Les rôles de l'équipe sont attribués par une **liste blanche** gérée par l'
   - Réponse identique que l'e-mail existe ou non (pas d'énumération).
   - **Risque accepté** : blocage ciblé d'un invité jusqu'à 24 h par épuisement de ses plafonds quotidiens (un tiers qui connaît son adresse peut consommer ses demandes ou ses essais) ; les connexions Google ne sont pas touchées ; visible dans le journal d'audit.
   - **Risque résiduel accepté** : écart de temps possible entre « aucun code en cours » et « mauvais code » à la vérification (une écriture de plus) ; non démontré ; borné par 10 essais par jour et par adresse ; chaque sonde envoie un vrai code à l'invité ; non neutralisé pour ne pas écrire dans `otp` pour des adresses inconnues.
+  - **Risque accepté** : à la déconnexion, si la révocation échoue en base (panne Firestore), le cookie est quand même effacé et l'utilisateur redirigé ; la session reste alors valide en base au plus jusqu'à son échéance, et n'est exploitable que par quelqu'un qui détient déjà le jeton volé.
   - **Risque accepté** : un compte Workspace `@medere.fr` non membre peut provoquer des écritures `login_nonces` ; borné par `googleLoginIp` et la TTL ; coût Firestore seulement, aucun droit obtenu ; à surveiller via `ratelimit.degraded`.
   - Resend conserve le contenu des e-mails envoyés (donc le code) pendant 30 jours (« Resend retains email data for 30 days across all plans (with flexible retention for Enterprise) », https://resend.com/docs/dashboard/webhooks/how-to-store-webhooks-data) ; le code est inutilisable après 10 minutes et après usage.
   - L'admin peut **ajouter, voir et couper** un invité à tout moment.
 - **Sessions** (pourquoi pas les sessions Firebase : elles plafonnent à 14 jours, or on veut 3 mois pour les invités) :
   - Jeton aléatoire 256 bits dans un cookie `HttpOnly`, `Secure`, `SameSite=Lax` ; seul son **haché** est stocké dans `sessions/`.
-  - Durée : **90 jours** pour `guest` ; 30 jours glissants proposés pour l'équipe.
+  - Durée : **90 jours absolus** pour `guest` ; pour l'équipe, **30 jours d'inactivité (glissant, en base) ET 90 jours absolus** depuis la connexion, sans exception (plafond calculé depuis la création de la session). Le cookie reçoit à la connexion un `Max-Age` égal à l'échéance absolue et n'est jamais reposé.
   - **Révocation immédiate** (suppression du document) : déconnexion d'un invité, d'un appareil, ou de tout le monde.
+  - Gardes : `requireSession` dans chaque page et layout protégés, `requireApiSession` dans chaque Route Handler (une garde dans un layout seul ne protège pas ses segments) ; identité mémorisée pour une seule requête (`React.cache`) ; membre ou invité désactivé, supprimé ou révoqué → toutes ses sessions révoquées à la première requête refusée ; erreur Firestore → refus. Aucune Server Action en S1.
   - Le rôle est relu côté serveur à chaque requête (dans `members` / `guests`) ; jamais déduit du client, jamais stocké dans la session : une rétrogradation prend effet immédiatement.
 - **Journal d'audit** : connexions, échecs, codes demandés, invités ajoutés/coupés, resyncs — sans PII en clair (e-mails hachés, cf. `hashPii()` de Prospection).
 
 ### 7.3 Durcissement
 - En-têtes de sécurité stricts (CSP à nonce, HSTS, X-Frame-Options, Referrer-Policy, Cross-Origin-Opener-Policy, Permissions-Policy) ; protection CSRF sur toutes les routes qui écrivent.
-  - Seule la page `/connexion` s'ouvre à Google Identity Services : origines `accounts.google.com/gsi/` dans sa CSP, `Referrer-Policy: strict-origin-when-cross-origin`, `Cross-Origin-Opener-Policy: same-origin-allow-popups`, `identity-credentials-get=(self "https://accounts.google.com")` (le bouton est une iframe de `accounts.google.com` ; à confirmer au premier essai). Le reste de l'app garde `no-referrer`, `same-origin`, aucune origine Google et `identity-credentials-get=()` (détail : spec S1, tâche 13).
+  - Seule la page `/connexion` s'ouvre à Google Identity Services : origines `accounts.google.com/gsi/` dans sa CSP, `Referrer-Policy: strict-origin-when-cross-origin`, `Cross-Origin-Opener-Policy: same-origin-allow-popups`, `identity-credentials-get=(self "https://accounts.google.com")` (le bouton est une iframe de `accounts.google.com` ; à confirmer au premier essai). Le reste de l'app garde `Referrer-Policy: same-origin` (avec `no-referrer`, un POST de formulaire HTML enverrait `Origin: null` et casserait la déconnexion), COOP `same-origin`, aucune origine Google et `identity-credentials-get=()` (détail : spec S1, tâche 13).
 - Toute entrée externe (API tierces, formulaires) validée par Zod.
 - `fetch` vers les API avec timeout (AbortController) et retries bornés ; erreurs jamais renvoyées au client ; jetons rédigés (`***`) dans toute erreur loggée.
 - Jetons d'API **en lecture seule** et au périmètre minimal : HubSpot Private App (scopes lecture CRM + marketing e-mails), Airtable PAT (lecture, base unique), GA4 compte de service (Lecteur sur la propriété).
@@ -184,7 +186,7 @@ Actions de sécurité préalables : effectuées (détail hors dépôt).
 ## 12. Décisions prises par Claude (à vérifier par Déthié)
 - Nom du repo `medere-marketing-hub`.
 - Sessions maison plutôt que Clerk ou sessions Firebase (contrainte des 90 jours, un seul système pour tous).
-- Durée de session équipe : 30 jours glissants.
+- Durée de session équipe : 30 jours glissants, plafonnés à 90 jours absolus (décision de T11).
 - Harry en `editor`, équipe en `viewer` par liste blanche.
 - Upstash Redis pour les limites de débit (comme Prospection).
 - Sync quotidienne de nuit + resync admin.

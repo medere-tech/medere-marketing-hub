@@ -36,9 +36,15 @@ vi.mock("@/lib/auth/google-token", () => ({
 vi.mock("@/lib/auth/session", () => ({ createSession: mocks.createSession }));
 vi.mock("@/lib/audit/log", () => ({ appendAuditLog: mocks.appendAuditLog }));
 
+const ipMocks = vi.hoisted(() => ({
+  clientIpFor: vi.fn(async () => "192.0.2.10"),
+}));
+vi.mock("@/lib/security/client-ip-signal", () => ({ clientIpFor: ipMocks.clientIpFor }));
+
 const { POST, maxDuration } = await import("@/app/api/auth/google/route");
 
 const PATH = "/api/auth/google";
+const BODY_GOOGLE_LOGIN = { credential: "jeton-google" };
 const REFUSED = { message: "Accès refusé." };
 
 async function expectJson(response: Response, status: number, body: unknown) {
@@ -75,6 +81,7 @@ beforeEach(() => {
   mocks.createSession.mockResolvedValue({
     token: TOKEN,
     expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+    absoluteExpiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000),
   });
   mocks.appendAuditLog.mockResolvedValue(undefined);
 });
@@ -97,14 +104,15 @@ describe("POST /api/auth/google : succès", () => {
     });
     const [subject, now] = mocks.createSession.mock.calls[0] ?? [];
     expect(subject).toEqual({ subjectType: "member", subjectKey: SUBJECT });
-    const { token, expiresAt } = (await mocks.createSession.mock.results[0]?.value) as {
+    // Max-Age du cookie = échéance ABSOLUE (création + 90 j), jamais l’échéance glissante.
+    const { token, absoluteExpiresAt } = (await mocks.createSession.mock.results[0]?.value) as {
       token: string;
-      expiresAt: Date;
+      absoluteExpiresAt: Date;
     };
     expect(mocks.cookieSet).toHaveBeenCalledWith(
       SESSION_COOKIE,
       token,
-      sessionCookieAttributes(expiresAt, now as Date),
+      sessionCookieAttributes(absoluteExpiresAt, now as Date),
     );
     expectNonceDeleted();
     expect(auditCalls()).toEqual([["login.google.success", { subject: SUBJECT }]]);
@@ -287,5 +295,19 @@ describe("POST /api/auth/google : erreurs", () => {
     mocks.appendAuditLog.mockRejectedValue(new Error("panne"));
 
     expect((await POST(postJson(PATH, { credential: "jeton-google" }))).status).toBe(200);
+  });
+});
+
+describe("IP du client (google.login)", () => {
+  it("passe par clientIpFor avec le nom de la route (signalement « unknown » sur Vercel)", async () => {
+    const route = await import("@/lib/security/client-ip-signal");
+    expect(route.clientIpFor).toBe(ipMocks.clientIpFor);
+    ipMocks.clientIpFor.mockClear();
+    await POST(postJson(PATH, BODY_GOOGLE_LOGIN));
+    expect(ipMocks.clientIpFor).toHaveBeenCalledWith(
+      expect.any(Headers),
+      "google.login",
+      expect.any(Date),
+    );
   });
 });

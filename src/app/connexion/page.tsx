@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 
+import { getOptionalSession } from "@/lib/auth/require";
 import { getEnv } from "@/lib/security/env";
 
 import { GoogleSignIn } from "./google-sign-in";
+import { GuestSignIn } from "./guest-sign-in";
 import styles from "./page.module.css";
 
 export const metadata: Metadata = {
@@ -14,11 +17,11 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 /**
- * Page de connexion définitive : T10 y pose le bouton Google ; T11 y ajoute la section
- * « Invité Novétude » (`aria-labelledby="titre-invite"`) sans réécriture ; S4 l'habille avec
- * les variables de style partagées.
+ * Page de connexion définitive : bouton Google (T10) et formulaire « Invité Novétude » (T11) ;
+ * S4 l'habille avec les variables de style partagées. Déjà connecté → `/`.
  */
-export default function ConnexionPage() {
+export default async function ConnexionPage() {
+  if ((await getOptionalSession()) !== null) redirect("/");
   const { GOOGLE_CLIENT_ID } = getEnv();
   return (
     <main className={styles.page} aria-labelledby="titre-connexion">
@@ -37,7 +40,15 @@ export default function ConnexionPage() {
         </noscript>
       </section>
 
-      {/* T11 : <section aria-labelledby="titre-invite"> « Invité Novétude » (e-mail → code). */}
+      <section className={styles.section} aria-labelledby="titre-invite">
+        <h2 id="titre-invite" className={styles.sectionTitle}>
+          Invité Novétude
+        </h2>
+        <p className={styles.help}>
+          Saisissez votre adresse : si elle est autorisée, vous recevrez un code à 6 chiffres.
+        </p>
+        <GuestSignIn />
+      </section>
     </main>
   );
 }
