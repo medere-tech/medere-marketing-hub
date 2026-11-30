@@ -36,9 +36,9 @@ Remplace à terme `medere-marketing-board.vercel.app` (CRA + Firebase RTDB + PIN
 - **Node** : Node 24 LTS (décision de Déthié, 25/11/2026)
 - **Langage** : TypeScript strict (`strict`, `noUncheckedIndexedAccess`). Pas de `any`, pas de `@ts-ignore`.
 - **App** : Next.js (App Router, rendu serveur, sans Tailwind), déployée sur **Vercel** ; fonctions en région **`cdg1` (Paris)**, fixée dans `vercel.json`.
-- **Données** : **Firestore** (région **`europe-west9` (Paris)**), accessible **uniquement** via l'Admin SDK côté serveur (`firestore.rules` = tout refusé). Firebase Auth côté client sert **seulement** à prouver l'identité Google ; la session est la nôtre (cookie `HttpOnly`, jeton haché en base).
+- **Données** : **Firestore** (région **`europe-west9` (Paris)**), accessible **uniquement** via l'Admin SDK côté serveur (`firestore.rules` = tout refusé). La connexion équipe passe par **Google Identity Services** (ID token Google vérifié côté serveur par `google-auth-library`, avec nonce, `hd` et liste blanche) ; **Firebase Auth n'est pas utilisé**. La session est la nôtre (cookie `HttpOnly`, jeton haché en base).
 - **Synchronisations** : projet sur **Vercel Hobby** (crons limités à une exécution par jour). Sync **horaire** des deals HubSpot déclenchée par un **workflow GitHub Actions planifié** qui appelle une route protégée de l'app (secret partagé, comparaison en temps constant), avec reprise depuis le **dernier curseur réussi** (insensible aux retards ou exécutions perdues de GitHub). Syncs quotidiennes (Airtable, GA4, e-mails) en **cron Vercel**.
-- **Services** : Resend (codes invités, domaine d'envoi `notifications.medere.fr`), Upstash Redis région UE (limites de débit), `zod`, `pino`.
+- **Services** : Resend (codes invités, domaine d'envoi `notifications.medere.fr`), Upstash Redis région UE (limites de débit), `zod`. Journal technique : `console.error` à texte fixe, jamais d'objet d'erreur ; journal métier : `audit_log`.
 - **Tests** : `vitest` (unitaires), `@firebase/rules-unit-testing` (règles, émulateur), `playwright` (e2e).
 - **Qualité** : ESLint + Prettier ; Husky (pre-commit `lint-staged`, pre-push `tsc` puis `vitest run`). Les hooks n'appellent **jamais** `npm`/`npx` : binaires de `node_modules/.bin` + bloc PATH Windows (BUG-001 de `medere-prospection`).
 - **Scripts d'installation npm** : ceux de `re2`, `protobufjs` et `@firebase/util` (dépendances de `firebase-tools` / `firebase`) sont **refusés explicitement** (`allowScripts` à `false` dans `package.json`, via `npm install-scripts deny`) ; l'émulateur et les tests fonctionnent sans eux.
@@ -53,7 +53,7 @@ Scripts : `dev`, `build`, `start`, `lint`, `typecheck`, `test`, `test:rules`, `t
 - Tous les secrets vivent dans **`.env.local`** (gitignoré, **jamais commité**) et dans les variables Vercel. `.env.example` liste les noms, sans valeur.
 - Validation stricte au démarrage par Zod (`src/lib/security/env.ts`) : l'app refuse de démarrer si un secret manque. Les messages d'erreur listent les **noms** manquants, jamais les valeurs.
 - `APP_ORIGIN` est une origine nue (pas de chemin, de `/` final ni de query) ; protocole selon `VERCEL_ENV` (pas `NODE_ENV`) : défini → https obligatoire ; absent (local, e2e avec `next start`) → https, ou http sur `localhost` / `127.0.0.1` uniquement.
-- **Aucun secret en `NEXT_PUBLIC_*`** (seule la config publique Firebase Web l'est).
+- **Aucune variable `NEXT_PUBLIC_*`** : les rares valeurs publiques utiles au navigateur (`GOOGLE_CLIENT_ID`) sont transmises par le serveur. Deux clients OAuth Web dédiés : production sur Vercel, développement dans `.env.local`.
 - **Aucune clé ne transite par la conversation** (compte de service Firebase, clé Resend, jetons Upstash, HubSpot, Airtable, GA4).
 - **Aucune PII en clair** dans les logs ni dans `audit_log` : e-mails et RPPS hachés (HMAC + pepper, `hashPii()`). Tout output d'erreur **rédige** les jetons (`***`) — une erreur SDK peut propager un jeton via `err.message` / `cause`.
 - Toute erreur renvoyée au client est générique ; le détail est loggé côté serveur, jetons rédigés.

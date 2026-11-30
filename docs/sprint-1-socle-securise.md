@@ -4,9 +4,9 @@
 
 **Goal :** une app Next.js déployable sur `kpi-marketing.medere.fr` où l'on se connecte (Google pour `@medere.fr`, code e-mail pour `@novetude.com`), avec sessions révocables, rôles, gestion des accès et journal d'audit. **Aucune donnée métier dans ce sprint** : la page d'accueil connectée affiche seulement « Connecté en tant que … (rôle) ».
 
-**Architecture :** Next.js App Router, rendu serveur. Firestore accessible **uniquement** via l'Admin SDK côté serveur (règles client = tout refusé). Firebase Auth côté client sert **seulement** à prouver l'identité Google ; la session est la nôtre (jeton aléatoire en cookie `HttpOnly`, haché en base). Les contrôles d'accès vivent dans des fonctions serveur appelées par chaque layout et chaque route : ils ne dépendent pas du middleware.
+**Architecture :** Next.js App Router, rendu serveur. Firestore accessible **uniquement** via l'Admin SDK côté serveur (règles client = tout refusé). La connexion équipe passe par **Google Identity Services** (bouton « Se connecter avec Google ») : le navigateur obtient un ID token Google, que le serveur vérifie avec `google-auth-library` (signature, audience, émetteur, expiration, `email_verified`, `hd`, nonce). **Firebase Auth n'est pas utilisé** ; la session est la nôtre (jeton aléatoire en cookie `HttpOnly`, haché en base). Les contrôles d'accès vivent dans des fonctions serveur appelées par chaque layout et chaque route : ils ne dépendent pas du middleware.
 
-**Stack :** Node 24 LTS, Next.js (version stable courante, App Router), TypeScript strict, `firebase` (client, Auth uniquement), `firebase-admin`, `zod`, `resend`, `@upstash/ratelimit` + `@upstash/redis`, `pino`, `vitest`, `@firebase/rules-unit-testing`, `playwright`, `husky` + `lint-staged`, ESLint + Prettier.
+**Stack :** Node 24 LTS, Next.js (version stable courante, App Router), TypeScript strict, `firebase-admin`, `google-auth-library` (vérification des ID tokens Google, version exacte), script Google Identity Services côté navigateur (`https://accounts.google.com/gsi/client`, aucun paquet npm), `firebase` en développement uniquement (requis par `@firebase/rules-unit-testing`), `zod`, API Resend appelée par `fetch` direct (aucun paquet), `@upstash/redis` seul (version exacte, fenêtre glissante maison dans `src/lib/security/rate-limit.ts`), journal technique : `console.error` à texte fixe, jamais d'objet d'erreur ; journal métier : `audit_log`, `vitest`, `@firebase/rules-unit-testing`, `playwright`, `husky` + `lint-staged`, ESLint + Prettier.
 
 **Spec :** `docs/design.md` (§3, §5, §7). Méthode : `CLAUDE.md`.
 
@@ -14,13 +14,13 @@
 
 - Windows 11 / PowerShell : toute commande proposée est en PowerShell.
 - `tsconfig` : `"strict": true`, `"noUncheckedIndexedAccess": true`. Pas de `any`, pas de `@ts-ignore`.
-- Secrets uniquement dans `.env.local` (gitignoré) et variables Vercel. Aucun secret en `NEXT_PUBLIC_*` (seule la config publique Firebase Web l'est).
+- Secrets uniquement dans `.env.local` (gitignoré) et variables Vercel. Aucune variable `NEXT_PUBLIC_*` : les valeurs publiques nécessaires au navigateur (`GOOGLE_CLIENT_ID`) sont transmises par le serveur.
 - Domaines : équipe **`medere.fr`**, invités **`novetude.com`** — constantes dans le code, pas en variable d'environnement.
 - Sessions : invité **90 jours absolus** ; équipe **30 jours glissants**.
 - Code invité : **6 chiffres, 10 minutes, usage unique, 5 essais, stocké haché**.
 - Aucune PII en clair dans les logs ni dans `audit_log` (e-mails hachés HMAC + pepper).
 - Hooks Husky : jamais `npm`/`npx` dans un hook ; binaires `node_modules/.bin` + bloc PATH Windows (BUG-001 de `medere-prospection`).
-- Couverture : **100 % sur `src/lib/security/` et `src/lib/auth/`**, 80 %+ sur le reste de `src/lib/`.
+- Couverture (seuils de `vitest.config.mts` et `vitest.config.emulator.mts`) : **100 % sur `src/lib/security/`, `src/lib/auth/`, `src/lib/audit/`, `src/lib/email/`, `src/lib/http/` et `src/app/api/auth/otp/`**, 80 %+ sur le reste de `src/lib/`. Les fichiers testés sur l'émulateur (`src/lib/auth/session.ts`, `src/lib/auth/otp.ts`, `src/lib/audit/log.ts`) sont exclus de la couverture unitaire et couverts à 100 % par `npm run test:emulator`.
 - Toute erreur renvoyée au client est générique ; le détail est loggé côté serveur, jetons rédigés.
 - Commits conventionnels en français, proposés par Claude Code, **exécutés par Déthié**, sans aucune mention de l'IA.
 
@@ -30,12 +30,15 @@
 2. **Course sur le code** : deux vérifications simultanées du même code → une seule session créée, compteur d'essais exact. *Test : tâche 9 (transaction Firestore).*
 3. **Invité coupé pendant sa session** → sa requête suivante est refusée, sans attendre l'expiration. *Test : tâche 12.*
 4. **Cookie absent, tronqué ou forgé** → redirection vers `/connexion`, jamais d'erreur 500. *Test : tâche 11.*
-5. **Compte Google `@medere.fr` non vérifié, ou adresse absente de la liste blanche** → refus explicite, aucune session. *Test : tâche 10.*
+5. **Compte Google `@medere.fr` non vérifié, hors Workspace (`hd` absent ou différent), ou adresse absente de la liste blanche** → refus explicite, aucune session. *Test : tâche 10.*
 
 ## Prérequis (Déthié, avant la tâche 5)
 
 - [ ] Projet Firebase **`medere-marketing-hub`** (nouveau, distinct de l'ancien board) ; Firestore en mode natif, région **`europe-west9` (Paris)**.
-- [ ] Firebase Auth : fournisseur **Google** activé ; domaines autorisés `localhost` et `kpi-marketing.medere.fr`.
+- [ ] Google Cloud (Workspace `medere.fr`) : écran de consentement OAuth **« Interne »** ; **deux clients OAuth « Application Web » dédiés à cette app** (jamais ceux des autres applis internes) :
+  - client **production** : origine JavaScript autorisée `https://kpi-marketing.medere.fr` **uniquement** → `GOOGLE_CLIENT_ID` des variables Vercel ;
+  - client **développement** : origines `http://localhost` et `http://localhost:3000` **uniquement** → `GOOGLE_CLIENT_ID` de `.env.local`.
+- [ ] Firebase Auth **non utilisé** : fournisseur Google désactivé et domaines autorisés retirés dans la console Firebase (Déthié).
 - [ ] Compte de service Admin SDK → `FIREBASE_CLIENT_EMAIL` et `FIREBASE_PRIVATE_KEY` dans `.env.local` (jamais dans la conversation).
 - [ ] Resend : domaine **`notifications.medere.fr`** vérifié (enregistrements DNS chez OVH), clé API à envoi seul.
 - [ ] Upstash Redis : base **région UE**.
@@ -217,7 +220,9 @@
 
 ## Tâche 10 — Connexion équipe Google
 
-**Fichiers :** `src/lib/auth/google.ts`, `src/app/api/auth/google/route.ts`, `src/lib/firebase/client.ts`, `test/lib/auth/google.test.ts`.
+**Fichiers :** `package.json` et `package-lock.json` (`firebase` → `devDependencies` ; `google-auth-library` **11.3.4 exacte** en dépendance directe ; `npm audit --omit=dev` mesuré avant et après), `src/lib/security/env.ts` (`GOOGLE_CLIENT_ID`), `src/lib/auth/google-token.ts`, `src/lib/auth/login-nonce.ts`, `src/lib/auth/google.ts`, `src/lib/auth/google-sign-in-flow.ts` (module pur du bouton), `src/lib/http/json-request.ts` (paramètre `maxBytes`), `src/app/api/auth/google/nonce/route.ts`, `src/app/api/auth/google/route.ts`, `src/app/connexion/page.tsx`, `src/app/connexion/page.module.css`, `src/app/connexion/google-sign-in.tsx`, tests associés (dont `test/lib/auth/google.emulator.test.ts`).
+
+**Pourquoi Google Identity Services et pas Firebase Auth côté client** : le SDK client `firebase` amenait en production `@grpc/grpc-js` 1.9.16 (avis GHSA-m9gg-hp2v-232j et GHSA-f596-whhp-79r4) ; `signInWithRedirect` ne fonctionne plus avec le cloisonnement du stockage tiers quand `authDomain` (firebaseapp.com) diffère du domaine de l'app ; Firebase Auth stockait une copie des adresses ; le jeton Firebase ne porte ni nonce ni claim `hd`.
 
 **Interfaces :**
 - Tout `subjectKey` (document `members`, session équipe) est calculé **uniquement** par `subjectKeyFor(rawEmail, PII_PEPPER)` (T3).
@@ -225,18 +230,39 @@
 - Tout résultat `checkLimit("googleLoginIp", …)` avec `degraded: true` est journalisé : `appendAuditLog("ratelimit.degraded", { limit: "googleLoginIp" }, now)`, sans autre donnée.
 - Produit :
   - Document `members/{hashPii(email)}` : `{ email: string; role: Exclude<Role, "guest">; active: boolean; updatedBy: string; updatedAt: Date }`.
-  - `verifyTeamLogin(idToken: string, deps: { verifyIdToken(t: string): Promise<{ email?: string; email_verified?: boolean }> }): Promise<{ ok: true; subjectKey: string } | { ok: false; reason: "invalid_token" | "unverified" | "domain" | "not_member" | "inactive" }>` — le membre doit être présent et actif dans `members` (rôle vérifié), mais **le rôle n'est pas recopié dans la session** : il est relu à chaque requête (T6, T11).
-  - `checkLimit("googleLoginIp", clientIp(headers), now, …)` est appelé **avant** `verifyIdToken` (un jeton invalide consomme donc la limite ; condition nécessaire à la recette de l'en-tête forgé en T14).
-  - Route `POST /api/auth/google` : corps `{ idToken }` (Zod) → session équipe 30 jours, cookie ; réponse d'échec générique `403 { message: "Accès refusé." }`, raison détaillée seulement dans l'audit.
-  - `src/lib/firebase/client.ts` : `signInWithGoogle(): Promise<string>` (popup, renvoie l'ID token) puis **`signOut` Firebase immédiat** après l'échange.
+  - `GOOGLE_CLIENT_ID` (`env.ts`) : obligatoire, suffixe `.apps.googleusercontent.com` (format montré par la doc officielle : « `1234567890-abc123def456.apps.googleusercontent.com` », https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid). Client « production » sur Vercel, client « développement » dans `.env.local`.
+  - `google-token.ts` : `type GoogleIdentity = { email?: string; emailVerified?: boolean; hostedDomain?: string; nonce?: string }` ; `class GoogleTokenError` (message fixe) ; `createGoogleIdTokenVerifier(clientId: string, client?: OAuth2Client): (idToken: string) => Promise<GoogleIdentity>` — `OAuth2Client.verifyIdToken({ idToken, audience: clientId })` vérifie signature, `exp`, `iss` (`accounts.google.com` ou `https://accounts.google.com`) et `aud`. **Toute erreur de la bibliothèque est remplacée par `GoogleTokenError`** : ses messages peuvent contenir tout le contenu du jeton, adresse comprise (`oauth2client.js:738` de la 11.3.4).
+  - `login-nonce.ts` : `LOGIN_NONCE_COOKIE = "__Host-mh_gnonce"` ; `createLoginNonce(): { nonce; cookie: { httpOnly: true; secure: true; sameSite: "strict"; path: "/"; maxAge: 600 } }` (32 octets aléatoires, base64url) ; `nonceMatches(expected, actual): boolean` (temps constant, `false` si l'un manque). **Usage unique** : le cookie est supprimé à chaque tentative de connexion.
+  - `verifyTeamLogin(idToken: string, expectedNonce: string | undefined, deps: { verifyIdToken(idToken: string): Promise<GoogleIdentity>; pepper: string }): Promise<{ ok: true; subjectKey: string } | { ok: false; reason: "invalid_token" | "nonce" | "unverified" | "domain" | "not_member" | "inactive" }>` — dans l'ordre : jeton valide ; nonce égal au cookie ; `email_verified === true` ; **`hd === "medere.fr"` ET `isTeamEmail(email)`** ; `members/{subjectKeyFor(email)}` présent, `active === true` et rôle `admin` | `editor` | `viewer`. Le rôle n'est **pas** recopié dans la session : il est relu à chaque requête (T6, T11).
+  - `GET /api/auth/google/nonce` : pose le cookie de nonce et renvoie `{ nonce }`, `Cache-Control: no-store` (un Server Component ne peut pas poser de cookie).
+  - Route `POST /api/auth/google`, dans l'ordre :
+    1. `assertSameOrigin` → 403 ;
+    2. `readJsonBody(request, schema, { maxBytes: 4096 })`, schéma strict `{ credential: string ≤ 4096 }` → 415 / 413 / 400 ;
+    3. `checkLimit("googleLoginIp", clientIp(headers), now, …)` **avant toute vérification du jeton** (un jeton invalide consomme donc la limite ; condition nécessaire à la recette de l'en-tête forgé en T14) → 429 + `Retry-After` ; panne du store → passage (T8) ;
+    4. lecture puis **suppression systématique** du cookie de nonce ;
+    5. `verifyTeamLogin` ;
+    6. succès → `createSession({ subjectType: "member", subjectKey }, now)` (30 jours glissants), cookie `SESSION_COOKIE` (`sessionCookieAttributes`), `200 { message: "Connexion réussie." }` ;
+    7. tout refus → **`403 { message: "Accès refusé." }` identique quelle que soit la raison** ; erreur inattendue → `500 { message: "Une erreur est survenue." }` ; `Cache-Control: no-store` sur toutes les réponses.
+  - Audits (meilleur effort, filet `console.error` à texte fixe comme en T9) : `login.google.success { subject }` ; `login.google.refused { reason }`, avec `subject` (empreinte) **uniquement** pour `not_member` et `inactive` ; `ratelimit.degraded { limit: "googleLoginIp" }`. Jamais de jeton ni d'adresse.
+  - **Page `/connexion` définitive** (T10 y pose le bouton Google ; T11 y ajoute le formulaire invité sans réécriture ; S4 l'habille avec les variables de style partagées) :
+    - `page.tsx` (Server Component) : métadonnées (titre, `robots: noindex`) ; lit `GOOGLE_CLIENT_ID` et le passe au bouton ; `<main aria-labelledby="titre-connexion">` avec `<h1 id="titre-connexion">`, une `<section aria-labelledby="titre-equipe">` (`<h2>Équipe Médéré</h2>`, aide, bouton) et une `<section aria-labelledby="titre-invite">` réservée à T11 ; `<noscript>` expliquant que la connexion Google exige JavaScript ;
+    - `page.module.css` : classes neutres, sans couleur codée en dur, pour les variables partagées de S4 ;
+    - `google-sign-in.tsx` (`"use client"`) : charge `https://accounts.google.com/gsi/client` (`next/script`, nonce CSP en T13), appelle `google.accounts.id.initialize({ client_id, nonce, callback, ux_mode: "popup", auto_select: false, use_fedcm_for_button: true, button_auto_select: false })` puis `renderButton` (`locale: "fr"`, `text: "signin_with"`) ; **aucune logique propre** ; zone `role="status" aria-live="polite"` (attente) et zone `role="alert"` (erreur) ;
+    - `google-sign-in-flow.ts` (module pur, sans `server-only`, testé à 100 %) : `fetchLoginNonce(deps)` et `submitGoogleCredential(credential, deps) → { status: "success" } | { status: "refused" | "rate_limited" | "error"; message }` (messages génériques en français, navigation vers `/` au succès) ; types minimaux de `google.accounts.id` déclarés localement (aucun paquet `@types`). Pas de jsdom.
 
-- [ ] Tests (vérificateur simulé) : token invalide, e-mail non vérifié, domaine autre, adresse absente de `members`, membre inactif → refus avec la bonne raison et aucune session ; membre actif → session créée.
+- [ ] Tests (rouges d'abord) :
+  - **vérificateur réel** (`google-token`) avec de **vrais jetons RS256** signés dans le test par une clé RSA générée (`node:crypto`), sans réseau : vrai `OAuth2Client` dont seule la méthode publique `getFederatedSignonCertsAsync()` (`oauth2client.d.ts:575`) est remplacée pour fournir la clé publique sous un `kid` de test ; cas : jeton valide ; expiré ; mauvaise audience ; mauvais émetteur ; signature altérée ; **`alg: "none"`** ; **signé par une autre clé avec le même `kid`** ; `kid` inconnu → `GoogleTokenError` sans `@` ni adresse ; `hd` et `nonce` restitués ;
+  - `verifyTeamLogin` (émulateur, membres créés dans l'émulateur, adresses fictives) : chaque raison de refus (jeton invalide, nonce absent ou différent, `email_verified` faux ou absent, `hd` absent ou différent, autre domaine, membre absent, inactif, rôle invalide) et aucune session ; membre actif → `ok` ;
+  - routes : **limite vérifiée avant le jeton** (limite refusée → vérificateur jamais appelé) ; **même 403 et même corps pour toutes les raisons de refus** ; 403 origine, 415, 413 (4 Ko), 400 ; 429 + `Retry-After` ; panne du store → passage et audit `degraded` ; cookie de session seulement au succès ; cookie de nonce supprimé dans tous les cas ; 500 générique ; `no-store` partout ; route du nonce ;
+  - journal : aucun jeton, aucune adresse ni `@` dans `audit_log` ni dans `console.error` ; `subject` seulement pour `not_member` / `inactive` ;
+  - module pur du bouton : nonce récupéré ou en échec, chaque réponse (200, 403, 429, 500, réseau) traduite en message générique ;
+  - `env` : `GOOGLE_CLIENT_ID` obligatoire et suffixe contrôlé.
 - [ ] Implémenter.
 - [ ] Commit proposé : `feat(auth): connexion équipe Médéré via Google et liste blanche`
 
 ## Tâche 11 — Gardes d'accès, CSRF, déconnexion, page de connexion
 
-**Fichiers :** `src/lib/auth/require.ts`, `src/lib/security/same-origin.ts`, `src/app/api/auth/logout/route.ts`, `src/app/connexion/page.tsx`, `src/app/(app)/layout.tsx`, `src/app/(app)/page.tsx`, tests.
+**Fichiers :** `src/lib/auth/require.ts`, `src/lib/security/same-origin.ts`, `src/app/api/auth/logout/route.ts`, `src/app/connexion/page.tsx` (page créée en T10 : ajout du formulaire invité, sans réécriture), `src/app/connexion/guest-sign-in.tsx`, `src/app/(app)/layout.tsx`, `src/app/(app)/page.tsx`, tests.
 
 **Interfaces :**
 - `requireSession(action: Action = "read"): Promise<{ session: Session; role: Role }>` — pour Server Components. **Relit le rôle à chaque requête** (la session n'en stocke pas, T6) : membre → `members/{subjectKey}` actif ; invité → `guests/{subjectKey}` au statut `active`, rôle `guest`. Une rétrogradation ou une coupure prend donc effet à la requête suivante. Sans session, ou sujet absent, inactif ou coupé → `redirect("/connexion")` ; rôle insuffisant → `notFound()`.
@@ -246,7 +272,7 @@
 - `assertSameOrigin(headers: Headers, appOrigin: string): Response | null` (livré en T9, `src/lib/security/same-origin.ts`) — appliqué sur **toute** méthode autre que GET : en-tête `Origin` ≠ `APP_ORIGIN` → `403`.
 - Signalement des IP « unknown » : quand `VERCEL_ENV` est défini, toute requête dont `clientIp` vaut `"unknown"` est signalée (mécanisme à choisir en T11), **sans jamais la valeur d'un en-tête** — sur Vercel, cela indique un en-tête absent ou inattendu.
 - `POST /api/auth/logout` : révoque la session courante, efface le cookie, audit `logout`.
-- `/connexion` : bouton « Se connecter avec Google » et formulaire « Invité Novétude » (e-mail → code). Libellés en français, sans emoji, accessibles au clavier.
+- `/connexion` (créée en T10 avec le bouton Google) : ajout du formulaire « Invité Novétude » (e-mail → code) dans la section `titre-invite` réservée ; utilisateur déjà connecté → redirection vers `/`. Libellés en français, sans emoji, accessibles au clavier.
 - `(app)/page.tsx` : « Connecté en tant que <e-mail> — rôle <rôle> » + bouton Déconnexion.
 
 - [ ] Tests : cookie absent, `"abc"`, jeton inconnu → redirection, jamais 500 ; POST sans `Origin` ou d'une autre origine → 403 ; viewer sur une action `manageAccess` → 403 ; déconnexion → session supprimée.
@@ -272,7 +298,18 @@
 
 **Fichiers :** `next.config.ts`, `src/app/robots.ts`, `scripts/seed-admin.ts`, `tests/e2e/security.spec.ts`.
 
-- [ ] En-têtes sur toutes les routes : `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, **`X-Robots-Tag: noindex, nofollow`**, et une CSP qui n'autorise que `'self'`, les origines Google/Firebase Auth nécessaires à la popup et la connexion vers Firebase Auth. Les scripts inline sont autorisés **par nonce**, sans `'unsafe-inline'` (mécanisme de nonce de la version Next installée).
+- [ ] En-têtes sur toutes les routes : `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, **`X-Robots-Tag: noindex, nofollow`**. Les scripts inline sont autorisés **par nonce**, sans `'unsafe-inline'` (mécanisme de nonce de la version Next installée).
+- [ ] En-têtes **différents selon la page** (Google Identity Services, https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid) :
+
+  | En-tête | `/connexion` | Reste de l'app |
+  |---|---|---|
+  | `Referrer-Policy` | `strict-origin-when-cross-origin` (recommandé par Google : le chargement de `gsi/client` est une requête cross-origin) | `no-referrer` |
+  | `Cross-Origin-Opener-Policy` | `same-origin-allow-popups` (popup classique hors Chrome ; sinon « blank pop-up window ») | `same-origin` |
+  | `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), identity-credentials-get=(self "https://accounts.google.com")` | `camera=(), microphone=(), geolocation=(), identity-credentials-get=()` |
+  | `Content-Security-Policy` | `default-src 'self'; script-src 'self' 'nonce-{n}' https://accounts.google.com/gsi/client; style-src 'self' 'nonce-{n}' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; img-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'` | la même **sans aucune origine Google** (`frame-src 'none'`, `connect-src 'self'`) |
+
+  `identity-credentials-get` est la fonctionnalité utilisée par le bouton FedCM (https://developers.google.com/identity/gsi/web/guides/fedcm-migration, qui ne cite que l'attribut d'iframe `allow="identity-credentials-get"`) ; sur `/connexion`, la valeur `(self "https://accounts.google.com")` est nécessaire parce que le bouton est une iframe de `accounts.google.com` : un en-tête limité à `self` l'empêcherait d'utiliser FedCM, et l'attribut `allow` d'une iframe ne peut pas accorder plus que l'en-tête ; valeur à confirmer au premier essai (le bouton FedCM s'affiche sous Chrome, sans erreur « The 'identity-credentials-get' feature is not enabled in this document »).
+  En développement local (`http://localhost:3000`), `Referrer-Policy: no-referrer-when-downgrade` est mentionné par Google pour les tests en http : à vérifier au premier essai, **jamais en production**.
 - [ ] `robots.ts` : `Disallow: /` pour tous.
 - [ ] `scripts/seed-admin.ts` : crée `members/{subjectKeyFor(adresse)}` pour l'adresse **reçue en argument**, rôle `admin`, idempotent ; **aucune adresse en dur** dans le script ; exécuté par Déthié (`.\node_modules\.bin\tsx scripts\seed-admin.ts <adresse>`).
 - [ ] Test e2e (Playwright, build de production local) : `/` non connecté → `/connexion` ; tous les en-têtes ci-dessus présents ; `/robots.txt` contient `Disallow: /` ; aucune erreur console sur `/connexion`.
@@ -282,7 +319,7 @@
 
 - [ ] Lancer le subagent **`security-reviewer`** (modèle le plus capable) sur l'ensemble de la branche : auth, sessions, OTP, admin, env, en-têtes. Traiter chaque point critique ou important par un test qui échoue puis passe.
 - [ ] Vérifier : `npm run lint ; npm run typecheck ; npm run test:coverage ; npm run test:rules ; npm run test:emulator ; npm run test:e2e` → tout passe, couverture 100 % sur `lib/security`, `lib/auth` et `lib/audit`.
-- [ ] Retirer localhost des domaines autorisés Firebase Auth avant la mise en production.
+- [ ] Vérifier que le client OAuth **production** n'a que l'origine `https://kpi-marketing.medere.fr` (aucun localhost), et que Vercel utilise bien ce client (le client développement reste réservé à `.env.local`).
 - [ ] Déthié (console Firebase) : activer la **politique TTL Firestore** sur `sessions.expiresAt` et `otp.expiresAt`, pour purger les sessions et codes abandonnés.
 - [ ] Déthié : variables d'environnement Vercel (production), déploiement, `seed-admin`, puis recette manuelle :
   - [ ] connexion Google avec `prenom.nom@medere.fr` → rôle admin ;

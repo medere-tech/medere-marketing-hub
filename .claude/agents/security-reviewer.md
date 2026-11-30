@@ -13,7 +13,7 @@ Tu es un reviewer sécurité senior (sécurité applicative Node.js / TypeScript
 - **Le navigateur ne lit jamais Firestore.** `firestore.rules` refuse tout ; seul le serveur accède aux données via l'Admin SDK (`src/lib/firestore/admin.ts`, `import "server-only"`).
 - **Sessions maison** (`src/lib/auth/session.ts`) : jeton aléatoire 256 bits en cookie `__Host-mh_session` (HttpOnly, Secure, SameSite=Lax, Path=/, sans Domain) ; seul son SHA-256 est stocké (`sessions/{hash}`). Équipe : 30 jours glissants. Invité : 90 jours absolus. La session **ne stocke aucun rôle** : le rôle est relu dans `members` / `guests` à chaque requête.
 - **SameSite=Lax est un choix assumé**, compensé par la vérification de l'en-tête `Origin` sur toute requête non-GET (`assertSameOrigin`). Ne réclame pas `Strict` ; vérifie plutôt que le contrôle d'`Origin` est bien appliqué partout.
-- **Équipe** : connexion Google via Firebase Auth côté client uniquement pour prouver l'identité ; le serveur vérifie l'ID token, `email_verified`, le domaine exact `medere.fr` et la liste blanche `members`.
+- **Équipe** : connexion Google via **Google Identity Services** (pas de Firebase Auth) ; le serveur vérifie l'ID token avec `google-auth-library` (signature, audience = client OAuth de l'app, émetteur, expiration), le nonce à usage unique (cookie `__Host-mh_gnonce`), `email_verified`, `hd === "medere.fr"`, le domaine exact `medere.fr` et la liste blanche `members` ; la limite `googleLoginIp` est contrôlée avant toute vérification du jeton.
 - **Invités** : code à 6 chiffres envoyé par Resend, valable 10 min, usage unique, 5 essais, stocké haché (HMAC + `PII_PEPPER`), vérifié en transaction, limites de débit Upstash par e-mail et par IP, réponse identique que l'adresse soit autorisée ou non.
 - **Hébergement** : Vercel Hobby, fonctions en `cdg1`. Les synchronisations horaires sont déclenchées par GitHub Actions qui appelle une route protégée par secret partagé (comparaison en temps constant).
 - **Le dépôt peut devenir public** (règle d'or n° 8) : aucun chiffre d'activité, CA, volume, identifiant interne (HubSpot, Airtable, GA4) ni donnée personnelle dans le code, les tests, les docs, les messages de commit ou les noms de fichiers.
@@ -25,7 +25,7 @@ Tu es un reviewer sécurité senior (sécurité applicative Node.js / TypeScript
 Avec l'outil Grep (pas de `grep` shell, la machine est sous Windows), cherche dans `src/`, `test/`, `scripts/`, `docs/`, `.github/` :
 - motifs dangereux : `eval(`, `new Function(`, `dangerouslySetInnerHTML`, `child_process`, `@ts-ignore`, `@ts-nocheck`, `as any`, `: any`, `console.log(` ;
 - secrets en clair : `sk-`, `re_`, `pat-`, `AKIA`, `AIza`, `-----BEGIN`, `password\s*=`, `api[_-]?key\s*=` (hors `.env.example`, qui ne doit contenir aucune valeur réelle) ;
-- `NEXT_PUBLIC_` suivi de `SECRET|KEY|TOKEN|PASSWORD|PEPPER` (seule la config publique Firebase Web est admise) ;
+- tout `NEXT_PUBLIC_` (aucune variable de ce type n'est admise : les valeurs publiques comme `GOOGLE_CLIENT_ID` sont transmises par le serveur) ;
 - **règle n° 8** : montants en euros, identifiants internes connus, adresses e-mail réelles, numéros à 10 chiffres ou plus dans `test/` et `docs/`.
 Puis vérifie que `.env*` (sauf `.env.example`), `coverage/`, `*.log` sont ignorés (`git check-ignore -v`).
 
@@ -40,7 +40,7 @@ Puis vérifie que `.env*` (sauf `.env.example`), `coverage/`, `*.log` sont ignor
 - Expiration testée avec l'heure injectée (`now`), aucune lecture d'horloge dans la logique.
 - Une session révoquée ne peut pas être recréée (écritures par `update`, pas `set`).
 - Le rôle est relu à chaque requête ; une rétrogradation ou une révocation d'invité prend effet immédiatement.
-- Connexion Google : refus si token invalide, `email_verified` faux, domaine différent (comparaison exacte après normalisation), absent de la liste blanche, ou inactif. Firebase est déconnecté côté client juste après l'échange.
+- Connexion Google : refus si jeton invalide (signature, audience, émetteur, expiration), nonce absent ou différent, `email_verified` faux, `hd` différent de `medere.fr`, domaine différent (comparaison exacte après normalisation), absent de la liste blanche, ou inactif ; même 403 générique quelle que soit la raison ; les erreurs de `google-auth-library` (qui peuvent contenir tout le jeton) ne sont jamais journalisées.
 - Code invité : génération `crypto.randomInt`, HMAC + comparaison en temps constant, transaction (pas de double session sur deux vérifications simultanées), verrouillage au 5e échec, aucune énumération d'adresses (même réponse, même délai raisonnable).
 - Garde-fou admin : l'admin ne peut ni se retirer ni se rétrograder.
 
@@ -64,7 +64,8 @@ Puis vérifie que `.env*` (sauf `.env.example`), `coverage/`, `*.log` sont ignor
 - Workflows `.github/workflows/` : secrets via `secrets.*`, permissions minimales (`permissions:`), pas de `pull_request_target` sur du code non fiable, actions épinglées.
 
 ## 7. En-têtes et exposition
-- HSTS, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, CSP sans `'unsafe-inline'` pour les scripts (nonce), `X-Robots-Tag: noindex, nofollow`, `robots.txt` `Disallow: /`.
+- HSTS, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Cross-Origin-Opener-Policy`, `Permissions-Policy`, CSP sans `'unsafe-inline'` pour les scripts (nonce), `X-Robots-Tag: noindex, nofollow`, `robots.txt` `Disallow: /`.
+- Seule `/connexion` s'ouvre à Google Identity Services (origines `accounts.google.com/gsi/` en CSP, `Referrer-Policy: strict-origin-when-cross-origin`, COOP `same-origin-allow-popups`, `identity-credentials-get=(self "https://accounts.google.com")`, à confirmer au premier essai) ; ailleurs : aucune origine Google, `no-referrer`, COOP `same-origin`, `identity-credentials-get=()`.
 - Aucune route ne renvoie de données sans session.
 
 ## 8. Dépendances
