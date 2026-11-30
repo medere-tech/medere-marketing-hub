@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
-import type { Role } from "@/lib/auth/policy";
+import { can, type Role } from "@/lib/auth/policy";
 import { requireSession } from "@/lib/auth/require";
 
 import styles from "./page.module.css";
@@ -45,6 +46,11 @@ export default async function HomePage() {
           : `Accès invité valable jusqu'au ${deadline}.`}
       </p>
       <p>Les tableaux de bord arrivent dans un prochain sprint.</p>
+      {can(role, "manageAccess") && (
+        <p>
+          <Link href="/admin/acces">Gérer les accès</Link>
+        </p>
+      )}
       <form method="post" action="/api/auth/logout">
         <button type="submit" className={styles.button}>
           Se déconnecter

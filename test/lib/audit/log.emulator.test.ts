@@ -75,7 +75,7 @@ afterAll(async () => {
 });
 
 describe("AUDIT_EVENTS", () => {
-  it("liste exactement les 15 événements de la spec", () => {
+  it("liste exactement les 21 événements de la spec", () => {
     expect([...AUDIT_EVENTS].sort()).toEqual(
       [
         "login.google.success",
@@ -85,11 +85,17 @@ describe("AUDIT_EVENTS", () => {
         "otp.verify.failed",
         "otp.locked",
         "logout",
-        "member.upserted",
-        "member.removed",
+        "member.added",
+        "member.role_changed",
+        "member.deactivated",
+        "member.reactivated",
+        "member.deleted",
         "guest.added",
         "guest.revoked",
-        "session.revoked",
+        "guest.reactivated",
+        "guest.deleted",
+        "sessions.revoked",
+        "admin.refused",
         "ratelimit.degraded",
         "otp.request.failed",
         "request.ip_unknown",
@@ -114,7 +120,7 @@ describe("appendAuditLog : écriture", () => {
   it("empreinte contenant 10 chiffres consécutifs : acceptée", async () => {
     expect(DIGEST_WITH_DIGITS).toMatch(/^[0-9a-f]{64}$/);
 
-    await appendAuditLog("session.revoked", { actor: DIGEST_WITH_DIGITS }, T0);
+    await appendAuditLog("sessions.revoked", { actor: DIGEST_WITH_DIGITS }, T0);
 
     expect(await storedCount()).toBe(1);
   });
@@ -193,6 +199,26 @@ describe("appendAuditLog : écriture", () => {
     expect((await auditCollection().get()).docs[0]?.data().payload).toEqual({
       route: "otp.request",
     });
+  });
+
+  it("événements d’administration : charges { actor, subject, role, previousRole, revokedSessions, action, reason } acceptées", async () => {
+    await appendAuditLog(
+      "member.role_changed",
+      { actor: ACTOR, subject: IP_HASH, role: "viewer", previousRole: "admin" },
+      T0,
+    );
+    await appendAuditLog(
+      "sessions.revoked",
+      { actor: ACTOR, subject: IP_HASH, revokedSessions: 3 },
+      T0,
+    );
+    await appendAuditLog(
+      "admin.refused",
+      { actor: ACTOR, subject: IP_HASH, action: "set_role", reason: "last_admin" },
+      T0,
+    );
+
+    expect(await storedCount()).toBe(3);
   });
 
   it("clé « description » acceptée (pas de comparaison par sous-chaîne)", async () => {

@@ -11,8 +11,12 @@
 | `email` | `string` | Adresse normalisée, en clair (affichée sur la page admin uniquement) |
 | `role` | `"admin" \| "editor" \| "viewer"` | Relu à chaque requête, jamais copié dans la session |
 | `active` | `boolean` | |
+| `createdBy` | `string` | `subjectKey` de l'admin auteur (T12) |
+| `createdAt` | `Timestamp` | |
 | `updatedBy` | `string` | `subjectKey` de l'admin auteur |
 | `updatedAt` | `Timestamp` | |
+
+Suppression définitive possible uniquement si `active === false` (droit à l'effacement, T12).
 
 ## `guests/{subjectKey}` — invités Novétude (T9 / T12)
 
@@ -22,6 +26,10 @@
 | `status` | `"active" \| "revoked"` | Relu à la vérification du code et à chaque requête |
 | `addedBy` | `string` | `subjectKey` de l'admin auteur |
 | `addedAt` | `Timestamp` | |
+| `updatedBy` | `string` | `subjectKey` de l'admin auteur de la dernière modification (T12) |
+| `updatedAt` | `Timestamp` | |
+
+Suppression définitive possible uniquement si `status === "revoked"`, avec tout `otp` restant (droit à l'effacement, T12).
 
 ## `sessions/{sha256Hex(token)}` — sessions serveur (T6)
 

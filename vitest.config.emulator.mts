@@ -41,6 +41,7 @@ export default defineConfig({
         "src/lib/auth/otp.ts",
         "src/lib/auth/google.ts",
         "src/lib/auth/access.ts",
+        "src/lib/admin/access.ts",
         "src/lib/audit/log.ts",
       ],
       thresholds: {
