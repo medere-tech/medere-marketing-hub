@@ -152,7 +152,17 @@ describe("IP du client (otp.verify)", () => {
     const route = await import("@/lib/security/client-ip-signal");
     expect(route.clientIpFor).toBe(ipMocks.clientIpFor);
     ipMocks.clientIpFor.mockClear();
-    await POST(postJson(PATH, BODY_OTP_VERIFY));
+    // Chemin nominal explicite : le test ne doit pas passer en traversant la branche 500.
+    mocks.verifyOtp.mockResolvedValue({
+      ok: true,
+      token: TOKEN,
+      expiresAt: new Date(Date.now() + 60_000),
+      absoluteExpiresAt: new Date(Date.now() + 60_000),
+    });
+
+    const response = await POST(postJson(PATH, BODY_OTP_VERIFY));
+
+    expect(response.status).toBe(200);
     expect(ipMocks.clientIpFor).toHaveBeenCalledWith(
       expect.any(Headers),
       "otp.verify",

@@ -303,7 +303,12 @@ describe("IP du client (google.login)", () => {
     const route = await import("@/lib/security/client-ip-signal");
     expect(route.clientIpFor).toBe(ipMocks.clientIpFor);
     ipMocks.clientIpFor.mockClear();
-    await POST(postJson(PATH, BODY_GOOGLE_LOGIN));
+    // Chemin nominal explicite : le test ne doit pas passer en traversant la branche 500.
+    mocks.verifyTeamLogin.mockResolvedValue({ ok: true, subjectKey: SUBJECT });
+
+    const response = await POST(postJson(PATH, BODY_GOOGLE_LOGIN));
+
+    expect(response.status).toBe(200);
     expect(ipMocks.clientIpFor).toHaveBeenCalledWith(
       expect.any(Headers),
       "google.login",

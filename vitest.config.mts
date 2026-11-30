@@ -39,6 +39,7 @@ export default defineConfig({
     },
   },
   test: {
+    setupFiles: ["test/setup/console-guard.ts"],
     environment: "node",
     pool: "threads",
     maxWorkers: 2,
